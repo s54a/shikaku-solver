@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shikaku solver</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+
+  <style>
+    /* ==========================================================
+       Design tokens
+       Cool paper, navy ink, and riso-style fills for solved regions.
+       ========================================================== */
+    :root {
+      --paper: #eef1f6;
+      --board: #ffffff;
+      --ink: #17233b;
+      --ink-soft: #55617d;
+      --line: rgba(23, 35, 59, 0.16);
+      --focus: #2f5bff;
+      --ok: #0b7a5a;
+      --error: #c42b52;
+      --font: "Bricolage Grotesque", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font);
+    }
+
+    /* ==========================================================
+       Page layout: board on the left, controls on the right
+       ========================================================== */
+    .page {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 32px 24px 56px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(2rem, 5vw, 3.25rem);
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.03em;
+    }
+
+    .lede {
+      max-width: 48ch;
+      margin: 0 0 32px;
+      color: var(--ink-soft);
+      line-height: 1.5;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 40px;
+      align-items: start;
+    }
+
+    @media (max-width: 860px) {
+      .workspace { grid-template-columns: 1fr; gap: 24px; }
+    }
+
+    /* ==========================================================
+       Board
+       Two stacked layers share the same grid:
+       .board__regions (solution, behind) and .board__cells (inputs, in front).
+       ========================================================== */
+    .board {
+      --cell: clamp(26px, calc((100vw - 60px) / var(--cols)), 52px);
+      position: relative;
+      width: fit-content;
+      background: var(--board);
+      border: 4px solid var(--ink);
+      border-radius: 6px;
+    }
+
+    .board__cells,
+    .board__regions {
+      display: grid;
+      grid-template-columns: repeat(var(--cols), var(--cell));
+      grid-template-rows: repeat(var(--rows), var(--cell));
+    }
+
+    .board__cells   { position: relative; }
+    .board__regions { position: absolute; inset: 0; }
+
+    .cell {
+      width: var(--cell);
+      height: var(--cell);
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 0;
+      background: transparent;
+      color: var(--ink);
+      font: 800 calc(var(--cell) * 0.46) / 1 var(--font);
+      text-align: center;
+    }
+
+    .cell:focus {
+      outline: none;
+      background: rgba(47, 91, 255, 0.12);
+      box-shadow: inset 0 0 0 3px var(--focus);
+    }
+
+    /* Once solved, hide the inner grid lines so each rectangle reads as one block. */
+    .board--solved .cell { border-color: transparent; }
+
+    .region {
+      background: var(--fill);
+      box-shadow: inset 0 0 0 3px var(--ink);
+      animation: stamp 360ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+      animation-delay: calc(var(--i) * 45ms);
+    }
+
+    @keyframes stamp {
+      from { opacity: 0; transform: scale(0.85); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .region { animation: none; }
+    }
+
+    /* ==========================================================
+       Control panel
+       ========================================================== */
+    .panel {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      max-width: 320px;
+    }
+
+    .panel__group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .label { font-weight: 600; }
+
+    .size-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px 24px;
+    }
+
+    .stepper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .stepper output {
+      min-width: 2.5ch;
+      font-size: 1.5rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+
+    .total {
+      margin: 0;
+      color: var(--ink-soft);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .total--match { color: var(--ok); font-weight: 600; }
+
+    .status {
+      min-height: 4.5em;
+      margin: 0;
+      line-height: 1.4;
+    }
+
+    .status--error   { color: var(--error); }
+    .status--success { color: var(--ok); font-weight: 600; }
+
+    /* ==========================================================
+       Buttons
+       ========================================================== */
+    .btn {
+      padding: 12px 18px;
+      border: 2px solid var(--ink);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink);
+      font: 600 1rem var(--font);
+      cursor: pointer;
+    }
+
+    .btn:hover { background: rgba(23, 35, 59, 0.08); }
+
+    .btn--primary { background: var(--ink); color: var(--paper); }
+    .btn--primary:hover { background: #24345a; }
+
+    .btn--icon {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      font-size: 1.4rem;
+      line-height: 1;
+    }
+
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    .btn:focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+  </style>
+</head>
+
+<body>
+  <main class="page">
+    <h1>Shikaku solver</h1>
+    <p class="lede">Type each clue number into its cell, leave the other cells blank, then press Solve.</p>
+
+    <form class="workspace" id="puzzle-form" novalidate>
+      <div class="board" id="board">
+        <div class="board__regions" id="regions" aria-hidden="true"></div>
+        <div class="board__cells" id="cells"></div>
+      </div>
+
+      <div class="panel">
+        <div class="size-controls">
+          <div class="panel__group">
+            <span class="label" id="rows-label">Rows</span>
+            <div class="stepper" role="group" aria-labelledby="rows-label">
+              <button class="btn btn--icon" type="button" id="rows-down" aria-label="Fewer rows">&minus;</button>
+              <output id="rows-output" aria-live="polite"></output>
+              <button class="btn btn--icon" type="button" id="rows-up" aria-label="More rows">+</button>
+            </div>
+          </div>
+
+          <div class="panel__group">
+            <span class="label" id="cols-label">Columns</span>
+            <div class="stepper" role="group" aria-labelledby="cols-label">
+              <button class="btn btn--icon" type="button" id="cols-down" aria-label="Fewer columns">&minus;</button>
+              <output id="cols-output" aria-live="polite"></output>
+              <button class="btn btn--icon" type="button" id="cols-up" aria-label="More columns">+</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="total" id="total"></p>
+
+        <div class="panel__group">
+          <button class="btn btn--primary" type="submit">Solve</button>
+          <button class="btn" type="button" id="load-example">Load Level 39 example</button>
+          <button class="btn" type="button" id="clear">Clear board</button>
+        </div>
+
+        <p class="status" id="status" role="status"></p>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    // ==============================================================
+    // 1. CONSTANTS
+    // ==============================================================
+    const MIN_SIZE = 4;
+    const MAX_SIZE = 15;
+
+    // Fill colors for solved rectangles. Neighbours always get different colors.
+    const REGION_COLORS = [
+      "#ff6b9a", "#5b8cff", "#ffd23f", "#2ec4a6",
+      "#ff9a3d", "#9b7bff", "#7ddf64", "#ff7a5c",
+    ];
+
+    // Each clue is [row, col, value], zero-indexed. Sums to 121 = 11 x 11.
+    const LEVEL_39 = {
+      rows: 11,
+      cols: 11,
+      clues: [
+        [0, 0, 6],  [0, 10, 6],  [1, 2, 8],   [2, 3, 2],
+        [4, 6, 14], [5, 5, 10],  [5, 10, 21], [6, 0, 8],
+        [7, 7, 8],  [8, 3, 18],  [10, 2, 10], [10, 9, 10],
+      ],
+    };
+
+    // ==============================================================
+    // 2. SOLVER  (pure functions, no DOM)
+    //
+    // A "clue" is { row, col, value }.
+    // A "rect" is { top, left, height, width }.
+    //
+    // Strategy:
+    //   1. For every clue, generate every rectangle that could be its region.
+    //   2. Backtracking search: always place the clue with the FEWEST options
+    //      left (the most constrained one).
+    //   3. Before each placement, dead-end early if some clue has no options
+    //      left, or if some empty cell can no longer be reached by any clue.
+    // ==============================================================
+
+    // ---- Geometry helpers ----
+
+    function forEachCell(rect, callback) {
+      for (let row = rect.top; row < rect.top + rect.height; row++) {
+        for (let col = rect.left; col < rect.left + rect.width; col++) {
+          callback(row, col);
+        }
+      }
+    }
+
+    function containsCell(rect, row, col) {
+      return (
+        row >= rect.top && row < rect.top + rect.height &&
+        col >= rect.left && col < rect.left + rect.width
+      );
+    }
+
+    function isInsideBoard(rect, rows, cols) {
+      return (
+        rect.top >= 0 && rect.left >= 0 &&
+        rect.top + rect.height <= rows &&
+        rect.left + rect.width <= cols
+      );
+    }
+
+    function makeGrid(rows, cols, fillValue) {
+      return Array.from({ length: rows }, () => Array(cols).fill(fillValue));
+    }
+
+    // ---- Step 1: candidate rectangles for one clue ----
+
+    function coversOtherClue(rect, ownClue, allClues) {
+      return allClues.some(
+        (other) => other !== ownClue && containsCell(rect, other.row, other.col)
+      );
+    }
+
+    function findCandidates(clue, allClues, rows, cols) {
+      const candidates = [];
+
+      // Every factor pair of the clue value is a possible rectangle shape.
+      for (let height = 1; height <= Math.min(clue.value, rows); height++) {
+        if (clue.value % height !== 0) continue;
+        const width = clue.value / height;
+        if (width > cols) continue;
+
+        // Slide the shape around so it always still covers the clue cell.
+        for (let top = clue.row - height + 1; top <= clue.row; top++) {
+          for (let left = clue.col - width + 1; left <= clue.col; left++) {
+            const rect = { top, left, height, width };
+            if (!isInsideBoard(rect, rows, cols)) continue;
+            if (coversOtherClue(rect, clue, allClues)) continue;
+            candidates.push(rect);
+          }
+        }
+      }
+      return candidates;
+    }
+
+    // ---- Step 2: backtracking search ----
+
+    // Returns one rect per clue (same order as `clues`), or null if unsolvable.
+    function solvePuzzle(clues, rows, cols) {
+      const candidates = clues.map((clue) => findCandidates(clue, clues, rows, cols));
+      const taken = makeGrid(rows, cols, false);
+      const placed = new Array(clues.length).fill(null);
+
+      const isFree = (rect) => {
+        let free = true;
+        forEachCell(rect, (row, col) => { if (taken[row][col]) free = false; });
+        return free;
+      };
+
+      const setTaken = (rect, value) =>
+        forEachCell(rect, (row, col) => { taken[row][col] = value; });
+
+      // True if an empty cell exists that none of the remaining options can cover.
+      const hasUnreachableCell = (reachable) => {
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            if (!taken[row][col] && !reachable[row][col]) return true;
+          }
+        }
+        return false;
+      };
+
+      function search() {
+        const reachable = makeGrid(rows, cols, false);
+        let bestIndex = -1;
+        let bestOptions = null;
+
+        for (let i = 0; i < clues.length; i++) {
+          if (placed[i]) continue;
+
+          const options = candidates[i].filter(isFree);
+          if (options.length === 0) return false; // this clue is stuck: dead end
+
+          options.forEach((rect) =>
+            forEachCell(rect, (row, col) => { reachable[row][col] = true; })
+          );
+
+          if (bestOptions === null || options.length < bestOptions.length) {
+            bestIndex = i;
+            bestOptions = options;
+          }
+        }
+
+        if (bestOptions === null) return true;          // every clue is placed
+        if (hasUnreachableCell(reachable)) return false; // an orphan cell: dead end
+
+        for (const rect of bestOptions) {
+          setTaken(rect, true);
+          placed[bestIndex] = rect;
+          if (search()) return true;
+          setTaken(rect, false);
+          placed[bestIndex] = null;
+        }
+        return false;
+      }
+
+      return search() ? placed : null;
+    }
+    // ==== END SOLVER ====
+
+    // ==============================================================
+    // 3. STATE
+    // values[row][col] is the clue typed into that cell, or 0 if blank.
+    // ==============================================================
+    const state = {
+      rows: 11,
+      cols: 11,
+      values: makeGrid(11, 11, 0),
+    };
+
+    function collectClues(values) {
+      const clues = [];
+      values.forEach((rowValues, row) => {
+        rowValues.forEach((value, col) => {
+          if (value > 0) clues.push({ row, col, value });
+        });
+      });
+      return clues;
+    }
+
+    function sumOfClues(clues) {
+      return clues.reduce((total, clue) => total + clue.value, 0);
+    }
+
+    function resizeValues(values, newRows, newCols) {
+      const resized = makeGrid(newRows, newCols, 0);
+      const keepRows = Math.min(newRows, values.length);
+      const keepCols = Math.min(newCols, values[0]?.length ?? 0);
+      for (let row = 0; row < keepRows; row++) {
+        for (let col = 0; col < keepCols; col++) {
+          resized[row][col] = values[row][col];
+        }
+      }
+      return resized;
+    }
+
+    // ==============================================================
+    // 4. RENDERING
+    // ==============================================================
+    const formEl       = document.querySelector("#puzzle-form");
+    const boardEl      = document.querySelector("#board");
+    const cellsEl      = document.querySelector("#cells");
+    const regionsEl    = document.querySelector("#regions");
+    const rowsOutputEl = document.querySelector("#rows-output");
+    const rowsDownEl   = document.querySelector("#rows-down");
+    const rowsUpEl     = document.querySelector("#rows-up");
+    const colsOutputEl = document.querySelector("#cols-output");
+    const colsDownEl   = document.querySelector("#cols-down");
+    const colsUpEl     = document.querySelector("#cols-up");
+    const totalEl      = document.querySelector("#total");
+    const statusEl     = document.querySelector("#status");
+
+    function renderBoard() {
+      boardEl.style.setProperty("--rows", state.rows);
+      boardEl.style.setProperty("--cols", state.cols);
+      rowsOutputEl.textContent = state.rows;
+      colsOutputEl.textContent = state.cols;
+      rowsDownEl.disabled = state.rows <= MIN_SIZE;
+      rowsUpEl.disabled = state.rows >= MAX_SIZE;
+      colsDownEl.disabled = state.cols <= MIN_SIZE;
+      colsUpEl.disabled = state.cols >= MAX_SIZE;
+
+      const inputs = [];
+      for (let row = 0; row < state.rows; row++) {
+        for (let col = 0; col < state.cols; col++) {
+          const input = document.createElement("input");
+          input.className = "cell";
+          input.type = "text";
+          input.inputMode = "numeric";
+          input.maxLength = 3;
+          input.autocomplete = "off";
+          input.value = state.values[row][col] || "";
+          input.dataset.row = row;
+          input.dataset.col = col;
+          input.setAttribute("aria-label", `Row ${row + 1}, column ${col + 1}`);
+          inputs.push(input);
+        }
+      }
+      cellsEl.replaceChildren(...inputs);
+
+      resetResult();
+      updateTotal();
+    }
+
+    function updateTotal() {
+      const total = sumOfClues(collectClues(state.values));
+      const area = state.rows * state.cols;
+      totalEl.textContent = `Clues add up to ${total} of ${area} cells.`;
+      totalEl.classList.toggle("total--match", total === area);
+    }
+
+    function showStatus(kind, message) {
+      statusEl.textContent = message;
+      statusEl.className = kind ? `status status--${kind}` : "status";
+    }
+
+    function resetResult() {
+      regionsEl.replaceChildren();
+      boardEl.classList.remove("board--solved");
+      showStatus("", "");
+    }
+
+    // ---- Drawing the solution ----
+
+    function sharesEdge(a, b) {
+      const overlapRows = a.top < b.top + b.height && b.top < a.top + a.height;
+      const overlapCols = a.left < b.left + b.width && b.left < a.left + a.width;
+      const touchSide = a.left + a.width === b.left || b.left + b.width === a.left;
+      const touchTop = a.top + a.height === b.top || b.top + b.height === a.top;
+      return (overlapRows && touchSide) || (overlapCols && touchTop);
+    }
+
+    // Greedy coloring: each rect takes the first color none of its neighbours use.
+    function pickColors(rects) {
+      const colorIndexes = [];
+
+      rects.forEach((rect, index) => {
+        const usedByNeighbours = new Set();
+        for (let earlier = 0; earlier < index; earlier++) {
+          if (sharesEdge(rect, rects[earlier])) usedByNeighbours.add(colorIndexes[earlier]);
+        }
+
+        let colorIndex = 0;
+        while (usedByNeighbours.has(colorIndex)) colorIndex++;
+        colorIndexes.push(colorIndex);
+      });
+
+      return colorIndexes.map((i) => REGION_COLORS[i % REGION_COLORS.length]);
+    }
+
+    function drawSolution(rects) {
+      const colors = pickColors(rects);
+
+      const regionEls = rects.map((rect, index) => {
+        const region = document.createElement("div");
+        region.className = "region";
+        region.style.gridArea =
+          `${rect.top + 1} / ${rect.left + 1} / span ${rect.height} / span ${rect.width}`;
+        region.style.setProperty("--fill", colors[index]);
+        region.style.setProperty("--i", index);
+        return region;
+      });
+
+      regionsEl.replaceChildren(...regionEls);
+      boardEl.classList.add("board--solved");
+    }
+
+    // ==============================================================
+    // 5. EVENTS
+    // ==============================================================
+    const ARROW_MOVES = {
+      ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+    };
+
+    function positionOf(input) {
+      return { row: Number(input.dataset.row), col: Number(input.dataset.col) };
+    }
+
+    // Typing a clue: keep digits only, store the value, drop any old solution.
+    cellsEl.addEventListener("input", (event) => {
+      const input = event.target;
+      const digits = input.value.replace(/\D/g, "").replace(/^0+/, "");
+      input.value = digits;
+
+      const { row, col } = positionOf(input);
+      state.values[row][col] = Number(digits) || 0;
+
+      resetResult();
+      updateTotal();
+    });
+
+    // Selecting a cell highlights its content so the next keystroke replaces it.
+    cellsEl.addEventListener("focusin", (event) => event.target.select());
+
+    // Arrow keys move between cells.
+    cellsEl.addEventListener("keydown", (event) => {
+      const move = ARROW_MOVES[event.key];
+      if (!move) return;
+
+      const { row, col } = positionOf(event.target);
+      const nextRow = row + move[0];
+      const nextCol = col + move[1];
+      if (nextRow < 0 || nextCol < 0 || nextRow >= state.rows || nextCol >= state.cols) return;
+
+      event.preventDefault();
+      cellsEl.children[nextRow * state.cols + nextCol].focus();
+    });
+
+    // Solve (also triggered by pressing Enter inside a cell).
+    formEl.addEventListener("submit", (event) => {
+      event.preventDefault();
+
+      const clues = collectClues(state.values);
+      const total = sumOfClues(clues);
+      const area = state.rows * state.cols;
+
+      if (clues.length === 0) {
+        showStatus("error", "Add at least one clue before solving.");
+        return;
+      }
+      if (total !== area) {
+        showStatus(
+          "error",
+          `The clues add up to ${total}, but a ${state.rows} × ${state.cols} board has ${area} cells. Re-check the numbers you entered.`
+        );
+        return;
+      }
+
+      const solution = solvePuzzle(clues, state.rows, state.cols);
+      if (!solution) {
+        showStatus("error", "No arrangement fits these clues. One number is probably misplaced or misread.");
+        return;
+      }
+
+      drawSolution(solution);
+      showStatus("success", `Solved with ${solution.length} rectangles.`);
+    });
+
+    rowsDownEl.addEventListener("click", () => changeSize(-1, 0));
+    rowsUpEl.addEventListener("click", () => changeSize(+1, 0));
+    colsDownEl.addEventListener("click", () => changeSize(0, -1));
+    colsUpEl.addEventListener("click", () => changeSize(0, +1));
+
+    function changeSize(rowDelta, colDelta) {
+      const newRows = Math.min(MAX_SIZE, Math.max(MIN_SIZE, state.rows + rowDelta));
+      const newCols = Math.min(MAX_SIZE, Math.max(MIN_SIZE, state.cols + colDelta));
+      if (newRows === state.rows && newCols === state.cols) return;
+      state.values = resizeValues(state.values, newRows, newCols);
+      state.rows = newRows;
+      state.cols = newCols;
+      renderBoard();
+    }
+
+    document.querySelector("#clear").addEventListener("click", () => {
+      state.values = makeGrid(state.rows, state.cols, 0);
+      renderBoard();
+    });
+
+    document.querySelector("#load-example").addEventListener("click", () => {
+      state.rows = LEVEL_39.rows;
+      state.cols = LEVEL_39.cols;
+      state.values = makeGrid(state.rows, state.cols, 0);
+      LEVEL_39.clues.forEach(([row, col, value]) => { state.values[row][col] = value; });
+      renderBoard();
+    });
+
+    renderBoard();
+  </script>
+</body>
+</html>
