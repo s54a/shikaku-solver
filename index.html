@@ -442,6 +442,7 @@
     // ==============================================================
     const MIN_SIZE = 4;
     const MAX_SIZE = 15;
+    const BLOCKED = -1;
     const THEME_STORAGE_KEY = "shikaku-solver:theme";
     const CURRENT_STORAGE_KEY = "shikaku-solver:current";
     const PREVIOUS_STORAGE_KEY = "shikaku-solver:previous";
@@ -517,7 +518,16 @@
       );
     }
 
-    function findCandidates(clue, allClues, rows, cols) {
+    function coversBlockedCell(rect, blockedGrid) {
+      if (!blockedGrid) return false;
+      let hitsBlocked = false;
+      forEachCell(rect, (row, col) => {
+        if (blockedGrid[row][col]) hitsBlocked = true;
+      });
+      return hitsBlocked;
+    }
+
+    function findCandidates(clue, allClues, rows, cols, blockedGrid = null) {
       const candidates = [];
 
       // Every factor pair of the clue value is a possible rectangle shape.
@@ -531,6 +541,7 @@
           for (let left = clue.col - width + 1; left <= clue.col; left++) {
             const rect = { top, left, height, width };
             if (!isInsideBoard(rect, rows, cols)) continue;
+            if (coversBlockedCell(rect, blockedGrid)) continue;
             if (coversOtherClue(rect, clue, allClues)) continue;
             candidates.push(rect);
           }
@@ -542,9 +553,18 @@
     // ---- Step 2: backtracking search ----
 
     // Returns one rect per clue (same order as `clues`), or null if unsolvable.
-    function solvePuzzle(clues, rows, cols) {
-      const candidates = clues.map((clue) => findCandidates(clue, clues, rows, cols));
+    function solvePuzzle(clues, rows, cols, blockedGrid = null) {
+      const candidates = clues.map((clue) =>
+        findCandidates(clue, clues, rows, cols, blockedGrid)
+      );
       const taken = makeGrid(rows, cols, false);
+      if (blockedGrid) {
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            if (blockedGrid[row][col]) taken[row][col] = true;
+          }
+        }
+      }
       const placed = new Array(clues.length).fill(null);
 
       const isFree = (rect) => {
@@ -587,7 +607,9 @@
           }
         }
 
-        if (bestOptions === null) return true;          // every clue is placed
+        if (bestOptions === null) {
+          return !hasUnreachableCell(makeGrid(rows, cols, false)); // all clues placed
+        }
         if (hasUnreachableCell(reachable)) return false; // an orphan cell: dead end
 
         for (const rect of bestOptions) {
@@ -606,7 +628,7 @@
 
     // ==============================================================
     // 3. STATE
-    // values[row][col] is the clue typed into that cell, or 0 if blank.
+    // values[row][col] is clue (> 0), blank (0), or blocked (BLOCKED = -1).
     // ==============================================================
     const state = {
       rows: 11,
@@ -622,6 +644,28 @@
         });
       });
       return clues;
+    }
+
+    function collectBlocked(values) {
+      const blocked = [];
+      values.forEach((rowValues, row) => {
+        rowValues.forEach((value, col) => {
+          if (value === BLOCKED) blocked.push([row, col]);
+        });
+      });
+      return blocked;
+    }
+
+    function buildBlockedGrid(values) {
+      return values.map((rowValues) => rowValues.map((value) => value === BLOCKED));
+    }
+
+    function countPlayableCells(rows, cols, values) {
+      return rows * cols - collectBlocked(values).length;
+    }
+
+    function hasAnyBoardData(values) {
+      return values.some((rowValues) => rowValues.some((value) => value !== 0));
     }
 
     function sumOfClues(clues) {
@@ -643,7 +687,7 @@
     function hasDroppedClues(values, newRows, newCols) {
       for (let row = 0; row < values.length; row++) {
         for (let col = 0; col < (values[row]?.length ?? 0); col++) {
-          if (values[row][col] > 0 && (row >= newRows || col >= newCols)) {
+          if (values[row][col] !== 0 && (row >= newRows || col >= newCols)) {
             return true;
           }
         }
@@ -653,7 +697,8 @@
 
     function createSnapshot(rows = state.rows, cols = state.cols, values = state.values) {
       const clues = collectClues(values).map(({ row, col, value }) => [row, col, value]);
-      return {
+      const blocked = collectBlocked(values);
+      const snapshot = {
         type: "shikaku-puzzle",
         version: 1,
         rows,
@@ -661,6 +706,8 @@
         clues,
         savedAt: new Date().toISOString(),
       };
+      if (blocked.length > 0) snapshot.blocked = blocked;
+      return snapshot;
     }
 
     function normalizePuzzleData(data) {
@@ -679,6 +726,23 @@
 
       const values = makeGrid(rows, cols, 0);
 
+      if (data.blocked !== undefined) {
+        if (!Array.isArray(data.blocked)) {
+          throw new Error("Blocked cells list must be an array.");
+        }
+        for (const item of data.blocked) {
+          const row = Array.isArray(item) ? item[0] : item?.row;
+          const col = Array.isArray(item) ? item[1] : item?.col;
+          if (
+            !Number.isInteger(row) || row < 0 || row >= rows ||
+            !Number.isInteger(col) || col < 0 || col >= cols
+          ) {
+            throw new Error("One or more blocked cells are outside the board.");
+          }
+          values[row][col] = BLOCKED;
+        }
+      }
+
       if (Array.isArray(data.clues)) {
         for (const item of data.clues) {
           const row = Array.isArray(item) ? item[0] : item?.row;
@@ -691,6 +755,9 @@
             !Number.isInteger(value) || value < 1 || value > rows * cols
           ) {
             throw new Error("One or more clues are invalid or outside the board.");
+          }
+          if (values[row][col] === BLOCKED) {
+            throw new Error(`Clue at row ${row + 1}, column ${col + 1} overlaps a blocked cell.`);
           }
           values[row][col] = value;
         }
@@ -705,7 +772,7 @@
           }
           for (let col = 0; col < cols; col++) {
             const val = Number(line[col] || 0);
-            if (!Number.isInteger(val) || val < 0 || val > rows * cols) {
+            if (!Number.isInteger(val) || val < BLOCKED || val > rows * cols) {
               throw new Error("Values grid contains an invalid cell value.");
             }
             values[row][col] = val;
@@ -720,6 +787,7 @@
         cols,
         values,
         clueCount: collectClues(values).length,
+        blockedCount: collectBlocked(values).length,
         savedAt: typeof data.savedAt === "string" ? data.savedAt : null,
       };
     }
@@ -749,7 +817,11 @@
 
     function serializePuzzleGridText(values = state.values) {
       return values
-        .map((row) => row.map((val) => (val > 0 ? String(val) : ".")).join(" "))
+        .map((row) =>
+          row
+            .map((val) => (val === BLOCKED ? "#" : val > 0 ? String(val) : "."))
+            .join(" ")
+        )
         .join("\n");
     }
 
@@ -778,6 +850,10 @@
         for (let col = 0; col < cols; col++) {
           const token = parsedRows[row][col];
           if (token === "." || token === "_" || token === "-" || token === "0") continue;
+          if (token === "#" || token === "x" || token === "X") {
+            values[row][col] = BLOCKED;
+            continue;
+          }
           if (!/^\d+$/.test(token)) {
             throw new Error(`Invalid cell token "${token}" at row ${row + 1}, column ${col + 1}.`);
           }
@@ -794,6 +870,7 @@
         cols,
         values,
         clueCount: collectClues(values).length,
+        blockedCount: collectBlocked(values).length,
         savedAt: null,
       };
     }
