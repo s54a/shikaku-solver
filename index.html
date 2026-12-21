@@ -242,6 +242,14 @@
 
     .total--match { color: var(--ok); font-weight: 600; }
 
+    .autosave-note {
+      margin: -16px 0 0;
+      color: var(--ink-soft);
+      font-size: 0.85rem;
+      min-height: 1.2em;
+      transition: color var(--theme-transition);
+    }
+
     .status {
       min-height: 4.5em;
       margin: 0;
@@ -346,9 +354,11 @@
         </div>
 
         <p class="total" id="total"></p>
+        <p class="autosave-note" id="autosave-note" aria-live="polite"></p>
 
         <div class="panel__group">
           <button class="btn btn--primary" type="submit">Solve</button>
+          <button class="btn" type="button" id="load-previous" disabled>Load previous</button>
           <button class="btn" type="button" id="load-example" hidden aria-hidden="true">Load Level 39 example</button>
           <button class="btn" type="button" id="clear">Clear board</button>
         </div>
@@ -365,6 +375,8 @@
     const MIN_SIZE = 4;
     const MAX_SIZE = 15;
     const THEME_STORAGE_KEY = "shikaku-solver:theme";
+    const CURRENT_STORAGE_KEY = "shikaku-solver:current";
+    const PREVIOUS_STORAGE_KEY = "shikaku-solver:previous";
 
     const SUN_ICON = '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>';
     const MOON_ICON = '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>';
@@ -560,6 +572,109 @@
       return resized;
     }
 
+    function hasDroppedClues(values, newRows, newCols) {
+      for (let row = 0; row < values.length; row++) {
+        for (let col = 0; col < (values[row]?.length ?? 0); col++) {
+          if (values[row][col] > 0 && (row >= newRows || col >= newCols)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function createSnapshot(rows = state.rows, cols = state.cols, values = state.values) {
+      const clues = collectClues(values).map(({ row, col, value }) => [row, col, value]);
+      return {
+        type: "shikaku-puzzle",
+        version: 1,
+        rows,
+        cols,
+        clues,
+        savedAt: new Date().toISOString(),
+      };
+    }
+
+    function normalizePuzzleData(data) {
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("Puzzle data must be a JSON object.");
+      }
+
+      const rows = Number(data.rows);
+      const cols = Number(data.cols);
+      if (
+        !Number.isInteger(rows) || rows < MIN_SIZE || rows > MAX_SIZE ||
+        !Number.isInteger(cols) || cols < MIN_SIZE || cols > MAX_SIZE
+      ) {
+        throw new Error(`Rows and columns must be integers between ${MIN_SIZE} and ${MAX_SIZE}.`);
+      }
+
+      const values = makeGrid(rows, cols, 0);
+
+      if (Array.isArray(data.clues)) {
+        for (const item of data.clues) {
+          const row = Array.isArray(item) ? item[0] : item?.row;
+          const col = Array.isArray(item) ? item[1] : item?.col;
+          const value = Array.isArray(item) ? item[2] : item?.value;
+
+          if (
+            !Number.isInteger(row) || row < 0 || row >= rows ||
+            !Number.isInteger(col) || col < 0 || col >= cols ||
+            !Number.isInteger(value) || value < 1 || value > rows * cols
+          ) {
+            throw new Error("One or more clues are invalid or outside the board.");
+          }
+          values[row][col] = value;
+        }
+      } else if (Array.isArray(data.values)) {
+        if (data.values.length !== rows) {
+          throw new Error("Values grid row count does not match rows.");
+        }
+        for (let row = 0; row < rows; row++) {
+          const line = data.values[row];
+          if (!Array.isArray(line) || line.length !== cols) {
+            throw new Error("Values grid column count does not match cols.");
+          }
+          for (let col = 0; col < cols; col++) {
+            const val = Number(line[col] || 0);
+            if (!Number.isInteger(val) || val < 0 || val > rows * cols) {
+              throw new Error("Values grid contains an invalid cell value.");
+            }
+            values[row][col] = val;
+          }
+        }
+      } else {
+        throw new Error("Puzzle JSON must include a clues array or values grid.");
+      }
+
+      return {
+        rows,
+        cols,
+        values,
+        clueCount: collectClues(values).length,
+        savedAt: typeof data.savedAt === "string" ? data.savedAt : null,
+      };
+    }
+
+    function readStoredSnapshot(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        return normalizePuzzleData(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    }
+
+    function writeStoredSnapshot(key, snapshot) {
+      try {
+        localStorage.setItem(key, JSON.stringify(snapshot));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     // ==============================================================
     // 4. RENDERING
     // ==============================================================
@@ -573,11 +688,49 @@
     const colsOutputEl = document.querySelector("#cols-output");
     const colsDownEl   = document.querySelector("#cols-down");
     const colsUpEl     = document.querySelector("#cols-up");
-    const totalEl       = document.querySelector("#total");
-    const statusEl      = document.querySelector("#status");
-    const themeToggleEl = document.querySelector("#theme-toggle");
-    const themeIconEl   = document.querySelector("#theme-icon");
-    const themeLabelEl  = document.querySelector("#theme-label");
+    const totalEl        = document.querySelector("#total");
+    const autosaveNoteEl = document.querySelector("#autosave-note");
+    const loadPreviousEl = document.querySelector("#load-previous");
+    const statusEl       = document.querySelector("#status");
+    const themeToggleEl  = document.querySelector("#theme-toggle");
+    const themeIconEl    = document.querySelector("#theme-icon");
+    const themeLabelEl   = document.querySelector("#theme-label");
+
+    function setAutosaveNote(message) {
+      autosaveNoteEl.textContent = message;
+    }
+
+    function updatePreviousButton() {
+      const prev = readStoredSnapshot(PREVIOUS_STORAGE_KEY);
+      if (!prev) {
+        loadPreviousEl.disabled = true;
+        loadPreviousEl.textContent = "Load previous";
+        return;
+      }
+      loadPreviousEl.disabled = false;
+      loadPreviousEl.textContent = `Load previous (${prev.rows}×${prev.cols} · ${prev.clueCount} clues)`;
+    }
+
+    function saveCurrentState(note = "Auto-saved locally") {
+      if (writeStoredSnapshot(CURRENT_STORAGE_KEY, createSnapshot())) {
+        setAutosaveNote(note);
+      }
+    }
+
+    function archiveCurrentAsPrevious() {
+      if (collectClues(state.values).length === 0) return;
+      writeStoredSnapshot(PREVIOUS_STORAGE_KEY, createSnapshot());
+      updatePreviousButton();
+    }
+
+    function applyPuzzle(puzzle, { savePrevious = false, note = "Auto-saved locally" } = {}) {
+      if (savePrevious) archiveCurrentAsPrevious();
+      state.rows = puzzle.rows;
+      state.cols = puzzle.cols;
+      state.values = puzzle.values.map((row) => [...row]);
+      renderBoard();
+      saveCurrentState(note);
+    }
 
     function applyTheme(theme, persist = false) {
       const next = theme === "dark" ? "dark" : "light";
@@ -714,6 +867,7 @@
 
       resetResult();
       updateTotal();
+      saveCurrentState();
     });
 
     // Selecting a cell highlights its content so the next keystroke replaces it.
@@ -772,23 +926,43 @@
       const newRows = Math.min(MAX_SIZE, Math.max(MIN_SIZE, state.rows + rowDelta));
       const newCols = Math.min(MAX_SIZE, Math.max(MIN_SIZE, state.cols + colDelta));
       if (newRows === state.rows && newCols === state.cols) return;
+      if (hasDroppedClues(state.values, newRows, newCols)) {
+        archiveCurrentAsPrevious();
+      }
       state.values = resizeValues(state.values, newRows, newCols);
       state.rows = newRows;
       state.cols = newCols;
       renderBoard();
+      saveCurrentState();
     }
 
+    loadPreviousEl.addEventListener("click", () => {
+      const prev = readStoredSnapshot(PREVIOUS_STORAGE_KEY);
+      if (!prev) return;
+      const currentSnapshot = collectClues(state.values).length > 0 ? createSnapshot() : null;
+      applyPuzzle(prev, { savePrevious: false, note: "Restored previous puzzle" });
+      if (currentSnapshot) {
+        writeStoredSnapshot(PREVIOUS_STORAGE_KEY, currentSnapshot);
+        updatePreviousButton();
+      }
+      showStatus("success", `Loaded previous ${prev.rows}×${prev.cols} board (${prev.clueCount} clues).`);
+    });
+
     document.querySelector("#clear").addEventListener("click", () => {
+      const hadClues = collectClues(state.values).length > 0;
+      if (hadClues) archiveCurrentAsPrevious();
       state.values = makeGrid(state.rows, state.cols, 0);
       renderBoard();
+      saveCurrentState("Board cleared (auto-saved)");
+      if (hadClues) {
+        showStatus("", "Board cleared. Use Load previous to restore it.");
+      }
     });
 
     document.querySelector("#load-example").addEventListener("click", () => {
-      state.rows = LEVEL_39.rows;
-      state.cols = LEVEL_39.cols;
-      state.values = makeGrid(state.rows, state.cols, 0);
-      LEVEL_39.clues.forEach(([row, col, value]) => { state.values[row][col] = value; });
-      renderBoard();
+      const values = makeGrid(LEVEL_39.rows, LEVEL_39.cols, 0);
+      LEVEL_39.clues.forEach(([row, col, value]) => { values[row][col] = value; });
+      applyPuzzle({ rows: LEVEL_39.rows, cols: LEVEL_39.cols, values }, { savePrevious: true });
     });
 
     themeToggleEl.addEventListener("click", () => {
@@ -797,6 +971,16 @@
     });
 
     applyTheme(document.documentElement.dataset.theme || "light", false);
+    const savedCurrent = readStoredSnapshot(CURRENT_STORAGE_KEY);
+    if (savedCurrent) {
+      state.rows = savedCurrent.rows;
+      state.cols = savedCurrent.cols;
+      state.values = savedCurrent.values;
+      setAutosaveNote("Restored auto-saved board");
+    } else {
+      setAutosaveNote("Auto-save enabled");
+    }
+    updatePreviousButton();
     renderBoard();
   </script>
 </body>
