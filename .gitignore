@@ -1,0 +1,8 @@
+node_modules/
+build/
+dist/
+.react-router/
+.wrangler/
+public/tesseract/
+.DS_Store
+*.local
