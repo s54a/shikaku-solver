@@ -13,6 +13,17 @@ export const REGION_COLORS = [
   "#ff7a5c",
 ] as const;
 
+export const VIVID_REGION_COLORS = [
+  "#ff2e7e",
+  "#3b76ff",
+  "#ffe600",
+  "#00e5a8",
+  "#ff6b00",
+  "#9c5cff",
+  "#4ae52e",
+  "#00d0ff",
+] as const;
+
 export interface Clue {
   row: number;
   col: number;
@@ -349,7 +360,10 @@ export function sharesEdge(a: Rect, b: Rect) {
   return (overlapRows && touchSide) || (overlapCols && touchTop);
 }
 
-export function pickColors(rects: Rect[]): string[] {
+export function pickColors(
+  rects: Rect[],
+  palette: readonly string[] = REGION_COLORS
+): string[] {
   const colorIndexes: number[] = [];
 
   rects.forEach((rect, index) => {
@@ -365,7 +379,7 @@ export function pickColors(rects: Rect[]): string[] {
     colorIndexes.push(colorIndex);
   });
 
-  return colorIndexes.map((i) => REGION_COLORS[i % REGION_COLORS.length]);
+  return colorIndexes.map((i) => palette[i % palette.length]);
 }
 
 export function collectClues(values: number[][]): Clue[] {

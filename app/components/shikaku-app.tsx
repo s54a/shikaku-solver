@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Moon, Sun } from "lucide-react";
+import { Contrast, Moon, Sun } from "lucide-react";
 import { DataIoPanel } from "@/components/data-io-panel";
 import { PlayPanel } from "@/components/play-panel";
 import { ScreenshotOcrCard } from "@/components/screenshot-ocr-card";
@@ -51,9 +51,10 @@ interface StatusMessage {
 }
 
 export function ShikakuApp() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, highContrast, toggleContrast } = useTheme();
   const [appMode, setAppMode] = React.useState<"solver" | "play">("solver");
   const [editMode, setEditMode] = React.useState<"clues" | "block">("clues");
+  const [toolTab, setToolTab] = React.useState<"ocr" | "io">("ocr");
 
   const [rows, setRows] = React.useState(11);
   const [cols, setCols] = React.useState(11);
@@ -581,46 +582,65 @@ export function ShikakuApp() {
   const solverBlocked = rows * cols - solverPlayable;
 
   return (
-    <main className="mx-auto max-w-[1080px] px-5 py-8 pb-16">
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="m-0 text-4xl font-extrabold leading-none tracking-tight sm:text-5xl">
+    <main className="mx-auto flex min-h-screen max-w-[1100px] flex-col justify-center px-5 py-4">
+      <header className="mb-1.5 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="m-0 text-3xl font-extrabold leading-none tracking-tight sm:text-4xl">
           Shikaku solver
         </h1>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={toggleTheme}
-          aria-pressed={theme === "dark"}
-          aria-label={
-            theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-          }
-        >
-          {theme === "dark" ? (
-            <Sun className="size-4" />
-          ) : (
-            <Moon className="size-4" />
-          )}
-          <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant={highContrast ? "default" : "outline"}
+            size="sm"
+            onClick={toggleContrast}
+            aria-pressed={highContrast}
+            aria-label={
+              highContrast
+                ? "Disable high-contrast vivid colors"
+                : "Enable high-contrast vivid colors"
+            }
+          >
+            <Contrast className="size-4" />
+            <span>{highContrast ? "Vivid: On" : "Vivid colors"}</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={toggleTheme}
+            aria-pressed={theme === "dark"}
+            aria-label={
+              theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
+            }
+          >
+            {theme === "dark" ? (
+              <Sun className="size-4" />
+            ) : (
+              <Moon className="size-4" />
+            )}
+            <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+          </Button>
+        </div>
       </header>
 
-      <p className="mb-8 max-w-[56ch] text-muted-foreground leading-relaxed transition-colors duration-350">
+      <p className="mb-4 max-w-[60ch] text-sm text-muted-foreground leading-snug transition-colors duration-350">
         {appMode === "play"
           ? "Drag across cells to draw rectangles matching each clue. Click a placed rectangle to remove it."
           : "Type clues, block cutout cells, or press Ctrl+V to paste a game screenshot and auto-fill the board."}
       </p>
 
       <form
-        className="grid items-start gap-8 lg:grid-cols-[auto_minmax(300px,360px)]"
+        className="grid items-start gap-6 lg:grid-cols-[auto_minmax(320px,380px)]"
         onSubmit={handleSolveSubmit}
         noValidate
       >
-        <div className="overflow-x-auto pb-2">
+        <div className="overflow-x-auto pb-1">
           <ShikakuBoard
             appMode={appMode}
             editMode={editMode}
+            highContrast={highContrast}
             rows={appMode === "play" ? currentLevel.rows : rows}
             cols={appMode === "play" ? currentLevel.cols : cols}
             values={appMode === "play" ? currentLevelValues : values}
@@ -636,7 +656,7 @@ export function ShikakuApp() {
         </div>
 
         <Card className="w-full">
-          <CardContent className="flex flex-col gap-5 pt-4">
+          <CardContent className="flex flex-col gap-3.5 p-4">
             <div
               className="grid grid-cols-2 gap-2"
               role="group"
@@ -669,7 +689,7 @@ export function ShikakuApp() {
             </div>
 
             {appMode === "solver" ? (
-              <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-3.5">
                 <SolverPanel
                   rows={rows}
                   cols={cols}
@@ -685,19 +705,54 @@ export function ShikakuApp() {
                   onLoadExample={handleLoadExample}
                   onClearBoard={handleClearBoard}
                 />
-                <ScreenshotOcrCard
-                  ocrBusy={ocrBusy}
-                  previewUrl={ocrPreviewUrl}
-                  onImageFile={(blob, label) => void handleImageBlob(blob, label)}
-                  onStatusMessage={setStatusMessage}
-                />
-                <DataIoPanel
-                  rows={rows}
-                  cols={cols}
-                  values={values}
-                  onImportRawText={handleImportRawText}
-                  onStatusMessage={setStatusMessage}
-                />
+
+                <div className="flex flex-col gap-2 border-t border-border pt-3">
+                  <div
+                    className="grid grid-cols-2 gap-2"
+                    role="tablist"
+                    aria-label="Puzzle import and export tools"
+                  >
+                    <Button
+                      type="button"
+                      size="sm"
+                      role="tab"
+                      aria-selected={toolTab === "ocr"}
+                      variant={toolTab === "ocr" ? "secondary" : "ghost"}
+                      onClick={() => setToolTab("ocr")}
+                    >
+                      Screenshot OCR
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      role="tab"
+                      aria-selected={toolTab === "io"}
+                      variant={toolTab === "io" ? "secondary" : "ghost"}
+                      onClick={() => setToolTab("io")}
+                    >
+                      Export &amp; import
+                    </Button>
+                  </div>
+
+                  {toolTab === "ocr" ? (
+                    <ScreenshotOcrCard
+                      ocrBusy={ocrBusy}
+                      previewUrl={ocrPreviewUrl}
+                      onImageFile={(blob, label) =>
+                        void handleImageBlob(blob, label)
+                      }
+                      onStatusMessage={setStatusMessage}
+                    />
+                  ) : (
+                    <DataIoPanel
+                      rows={rows}
+                      cols={cols}
+                      values={values}
+                      onImportRawText={handleImportRawText}
+                      onStatusMessage={setStatusMessage}
+                    />
+                  )}
+                </div>
               </div>
             ) : (
               <PlayPanel
@@ -743,7 +798,7 @@ export function ShikakuApp() {
             <p
               role="status"
               className={cn(
-                "min-h-[3.5em] text-sm leading-snug transition-colors duration-350",
+                "min-h-[2.5em] text-xs leading-snug transition-colors duration-350",
                 status.kind === "error" && "text-destructive",
                 status.kind === "success" && "font-semibold text-[var(--ok)]"
               )}

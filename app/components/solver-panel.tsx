@@ -35,14 +35,14 @@ export function SolverPanel({
   onClearBoard,
 }: SolverPanelProps) {
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap gap-5">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-semibold" id="rows-label">
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-semibold" id="rows-label">
             Rows
           </span>
           <div
-            className="flex items-center gap-2"
+            className="flex items-center gap-1.5"
             role="group"
             aria-labelledby="rows-label"
           >
@@ -50,14 +50,15 @@ export function SolverPanel({
               type="button"
               size="icon"
               variant="outline"
+              className="h-8 w-8"
               disabled={rows <= MIN_SIZE}
               onClick={() => onChangeSize(-1, 0)}
               aria-label="Fewer rows"
             >
-              <Minus className="size-4" />
+              <Minus className="size-3.5" />
             </Button>
             <output
-              className="min-w-[2.5ch] text-center text-xl font-extrabold tabular-nums"
+              className="min-w-[2.2ch] text-center text-lg font-extrabold tabular-nums"
               aria-live="polite"
             >
               {rows}
@@ -66,21 +67,22 @@ export function SolverPanel({
               type="button"
               size="icon"
               variant="outline"
+              className="h-8 w-8"
               disabled={rows >= MAX_SIZE}
               onClick={() => onChangeSize(1, 0)}
               aria-label="More rows"
             >
-              <Plus className="size-4" />
+              <Plus className="size-3.5" />
             </Button>
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-semibold" id="cols-label">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs font-semibold" id="cols-label">
             Columns
           </span>
           <div
-            className="flex items-center gap-2"
+            className="flex items-center gap-1.5"
             role="group"
             aria-labelledby="cols-label"
           >
@@ -88,14 +90,15 @@ export function SolverPanel({
               type="button"
               size="icon"
               variant="outline"
+              className="h-8 w-8"
               disabled={cols <= MIN_SIZE}
               onClick={() => onChangeSize(0, -1)}
               aria-label="Fewer columns"
             >
-              <Minus className="size-4" />
+              <Minus className="size-3.5" />
             </Button>
             <output
-              className="min-w-[2.5ch] text-center text-xl font-extrabold tabular-nums"
+              className="min-w-[2.2ch] text-center text-lg font-extrabold tabular-nums"
               aria-live="polite"
             >
               {cols}
@@ -104,24 +107,22 @@ export function SolverPanel({
               type="button"
               size="icon"
               variant="outline"
+              className="h-8 w-8"
               disabled={cols >= MAX_SIZE}
               onClick={() => onChangeSize(0, 1)}
               aria-label="More columns"
             >
-              <Plus className="size-4" />
+              <Plus className="size-3.5" />
             </Button>
           </div>
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
-        <span className="text-sm font-semibold" id="edit-mode-label">
-          Edit mode
-        </span>
+      <div className="flex flex-col gap-1.5">
         <div
           className="grid grid-cols-2 gap-2"
           role="group"
-          aria-labelledby="edit-mode-label"
+          aria-label="Edit mode"
         >
           <Button
             type="button"
@@ -142,45 +143,53 @@ export function SolverPanel({
             Block cells
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground leading-snug">
+        <p className="text-[11px] text-muted-foreground leading-tight">
           {editMode === "block"
             ? "Click or drag across cells to block or unblock cutouts."
             : "Shift/Ctrl/middle/right-click or type # to block cells."}
         </p>
       </div>
 
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <p
           className={cn(
-            "text-sm tabular-nums text-muted-foreground transition-colors duration-350",
+            "text-xs tabular-nums text-muted-foreground transition-colors duration-350",
             playableCells > 0 &&
               totalClues === playableCells &&
               "font-semibold text-[var(--ok)]"
           )}
         >
           {blockedCells > 0
-            ? `Clues add up to ${totalClues} of ${playableCells} playable cells (${blockedCells} blocked).`
-            : `Clues add up to ${totalClues} of ${playableCells} cells.`}
+            ? `${totalClues} / ${playableCells} playable (${blockedCells} blocked)`
+            : `Clues: ${totalClues} / ${playableCells} cells`}
         </p>
-        <p className="text-xs text-muted-foreground" aria-live="polite">
+        <p className="text-[11px] text-muted-foreground" aria-live="polite">
           {autosaveNote}
         </p>
       </div>
 
       <div className="flex flex-col gap-2">
-        <Button type="submit" variant="default">
-          Solve
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!previousSummary}
-          onClick={onLoadPrevious}
-        >
-          {previousSummary
-            ? `Load previous (${previousSummary.rows}×${previousSummary.cols} · ${previousSummary.clueCount} clues${previousSummary.blockedCount > 0 ? ` · ${previousSummary.blockedCount} blocked` : ""})`
-            : "Load previous"}
-        </Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="submit" size="sm" variant="default">
+            Solve
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!previousSummary}
+            title={
+              previousSummary
+                ? `Load previous (${previousSummary.rows}×${previousSummary.cols} · ${previousSummary.clueCount} clues)`
+                : "No previous board saved"
+            }
+            onClick={onLoadPrevious}
+          >
+            {previousSummary
+              ? `Load prev (${previousSummary.rows}×${previousSummary.cols})`
+              : "Load previous"}
+          </Button>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <Button
             type="button"

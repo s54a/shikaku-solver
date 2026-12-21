@@ -1,6 +1,8 @@
 import * as React from "react";
 import {
   BLOCKED,
+  REGION_COLORS,
+  VIVID_REGION_COLORS,
   containsCell,
   forEachCell,
   makeBoundsRect,
@@ -50,6 +52,7 @@ export function evaluatePlayRect(
 interface ShikakuBoardProps {
   appMode: "solver" | "play";
   editMode: "clues" | "block";
+  highContrast: boolean;
   rows: number;
   cols: number;
   values: number[][];
@@ -71,6 +74,7 @@ interface ShikakuBoardProps {
 export function ShikakuBoard({
   appMode,
   editMode,
+  highContrast,
   rows,
   cols,
   values,
@@ -215,7 +219,10 @@ export function ShikakuBoard({
   const isBoardSolved = isPlay ? isPlaySolved : Boolean(solvedRects);
 
   const displayedRects = isPlay ? playRects : solvedRects ?? [];
-  const regionColors = pickColors(displayedRects);
+  const regionColors = pickColors(
+    displayedRects,
+    highContrast ? VIVID_REGION_COLORS : REGION_COLORS
+  );
   const previewEval =
     isPlay && previewRect
       ? evaluatePlayRect(previewRect, values, playRects)
@@ -241,7 +248,8 @@ export function ShikakuBoard({
       )}
       style={
         {
-          "--cell": "clamp(24px, calc((100vw - 56px) / var(--cols)), 48px)",
+          "--cell":
+            "clamp(22px, min(calc((100vw - 56px) / var(--cols)), calc((100dvh - 150px) / var(--rows))), 48px)",
           "--rows": rows,
           "--cols": cols,
         } as React.CSSProperties
@@ -255,7 +263,7 @@ export function ShikakuBoard({
           <div
             key={`${rect.top}-${rect.left}-${rect.height}-${rect.width}-${idx}`}
             className={cn(
-              "bg-[var(--fill)] shadow-[inset_0_0_0_3px_var(--region-border)] transition-shadow duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              "bg-[var(--fill)] shadow-[inset_0_0_0_3px_var(--region-border)] transition-[background-color,box-shadow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]",
               isPlay
                 ? "animate-[stamp_200ms_cubic-bezier(0.2,0.9,0.3,1.15)_backwards]"
                 : "animate-[stamp_360ms_cubic-bezier(0.2,0.9,0.3,1.2)_backwards] [animation-delay:calc(var(--i)*45ms)]"
