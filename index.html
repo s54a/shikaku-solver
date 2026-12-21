@@ -144,7 +144,8 @@
       border-color: transparent;
     }
 
-    .board--block-mode {
+    .board--block-mode,
+    .board--play-mode {
       user-select: none;
       touch-action: none;
     }
@@ -180,8 +181,23 @@
       background: var(--board);
     }
 
-    .board--cutout.board--solved .cell:not(.cell--blocked) {
+    .board--cutout.board--solved .cell:not(.cell--blocked),
+    .board--cutout .cell--covered {
       background: transparent;
+    }
+
+    .board--play-mode .cell:not(.cell--blocked) {
+      cursor: crosshair;
+    }
+
+    .board--play-mode .cell--covered {
+      cursor: pointer;
+      color: var(--region-text);
+    }
+
+    .board--play-mode .cell:focus {
+      background: transparent;
+      box-shadow: none;
     }
 
     .board--block-mode .cell {
@@ -234,6 +250,45 @@
       animation: stamp 360ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
       animation-delay: calc(var(--i) * 45ms);
       transition: box-shadow var(--theme-transition);
+    }
+
+    .region--play {
+      animation: stamp 200ms cubic-bezier(0.2, 0.9, 0.3, 1.15) backwards;
+      animation-delay: 0ms;
+    }
+
+    .play-preview {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 4px;
+      background: rgba(47, 91, 255, 0.22);
+      box-shadow: inset 0 0 0 3px var(--focus);
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .play-preview--valid {
+      background: rgba(11, 122, 90, 0.25);
+      box-shadow: inset 0 0 0 3px var(--ok);
+    }
+
+    .play-preview--invalid {
+      background: rgba(196, 43, 82, 0.22);
+      box-shadow: inset 0 0 0 3px var(--error);
+    }
+
+    .play-preview__badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--ink);
+      color: var(--paper);
+      font-size: 0.72rem;
+      font-weight: 800;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     @keyframes stamp {
@@ -381,6 +436,43 @@
       background: var(--btn-primary-hover);
     }
 
+    .panel-section {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .panel-section[hidden] { display: none; }
+
+    .level-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .level-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      text-align: left;
+    }
+
+    .level-btn[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .level-btn[aria-pressed="true"]:hover {
+      background: var(--btn-primary-hover);
+    }
+
+    .level-btn__meta {
+      font-size: 0.84rem;
+      opacity: 0.8;
+      font-variant-numeric: tabular-nums;
+    }
+
     .mode-hint {
       margin: 0;
       color: var(--ink-soft);
@@ -446,69 +538,109 @@
       </div>
 
       <div class="panel">
-        <div class="size-controls">
-          <div class="panel__group">
-            <span class="label" id="rows-label">Rows</span>
-            <div class="stepper" role="group" aria-labelledby="rows-label">
-              <button class="btn btn--icon" type="button" id="rows-down" aria-label="Fewer rows">&minus;</button>
-              <output id="rows-output" aria-live="polite"></output>
-              <button class="btn btn--icon" type="button" id="rows-up" aria-label="More rows">+</button>
+        <div class="panel__group">
+          <div class="segmented" role="group" aria-label="Workspace mode">
+            <button class="btn btn--sm segmented__btn" type="button" id="app-mode-solver" aria-pressed="true">Solver</button>
+            <button class="btn btn--sm segmented__btn" type="button" id="app-mode-play" aria-pressed="false">Play</button>
+          </div>
+        </div>
+
+        <div class="panel-section" id="solver-controls">
+          <div class="size-controls">
+            <div class="panel__group">
+              <span class="label" id="rows-label">Rows</span>
+              <div class="stepper" role="group" aria-labelledby="rows-label">
+                <button class="btn btn--icon" type="button" id="rows-down" aria-label="Fewer rows">&minus;</button>
+                <output id="rows-output" aria-live="polite"></output>
+                <button class="btn btn--icon" type="button" id="rows-up" aria-label="More rows">+</button>
+              </div>
+            </div>
+
+            <div class="panel__group">
+              <span class="label" id="cols-label">Columns</span>
+              <div class="stepper" role="group" aria-labelledby="cols-label">
+                <button class="btn btn--icon" type="button" id="cols-down" aria-label="Fewer columns">&minus;</button>
+                <output id="cols-output" aria-live="polite"></output>
+                <button class="btn btn--icon" type="button" id="cols-up" aria-label="More columns">+</button>
+              </div>
             </div>
           </div>
 
           <div class="panel__group">
-            <span class="label" id="cols-label">Columns</span>
-            <div class="stepper" role="group" aria-labelledby="cols-label">
-              <button class="btn btn--icon" type="button" id="cols-down" aria-label="Fewer columns">&minus;</button>
-              <output id="cols-output" aria-live="polite"></output>
-              <button class="btn btn--icon" type="button" id="cols-up" aria-label="More columns">+</button>
+            <span class="label" id="mode-label">Edit mode</span>
+            <div class="segmented" role="group" aria-labelledby="mode-label">
+              <button class="btn btn--sm segmented__btn" type="button" id="mode-clues" aria-pressed="true">Enter clues</button>
+              <button class="btn btn--sm segmented__btn" type="button" id="mode-block" aria-pressed="false">Block cells</button>
             </div>
+            <p class="mode-hint" id="mode-hint">Shift/Ctrl/middle/right-click or type # to block cells.</p>
           </div>
-        </div>
 
-        <div class="panel__group">
-          <span class="label" id="mode-label">Edit mode</span>
-          <div class="segmented" role="group" aria-labelledby="mode-label">
-            <button class="btn btn--sm segmented__btn" type="button" id="mode-clues" aria-pressed="true">Enter clues</button>
-            <button class="btn btn--sm segmented__btn" type="button" id="mode-block" aria-pressed="false">Block cells</button>
+          <p class="total" id="total"></p>
+          <p class="autosave-note" id="autosave-note" aria-live="polite"></p>
+
+          <div class="panel__group">
+            <button class="btn btn--primary" type="submit">Solve</button>
+            <button class="btn" type="button" id="load-previous" disabled>Load previous</button>
+            <button class="btn" type="button" id="load-example">Load example</button>
+            <button class="btn" type="button" id="clear">Clear board</button>
           </div>
-          <p class="mode-hint" id="mode-hint">Shift/Ctrl/middle/right-click or type # to block cells.</p>
-        </div>
 
-        <p class="total" id="total"></p>
-        <p class="autosave-note" id="autosave-note" aria-live="polite"></p>
-
-        <div class="panel__group">
-          <button class="btn btn--primary" type="submit">Solve</button>
-          <button class="btn" type="button" id="load-previous" disabled>Load previous</button>
-          <button class="btn" type="button" id="load-example">Load example</button>
-          <button class="btn" type="button" id="clear">Clear board</button>
-        </div>
-
-        <div class="panel__group">
-          <span class="label">Export &amp; import</span>
-          <div class="btn-grid">
-            <button class="btn btn--sm" type="button" id="copy-json">Copy JSON</button>
-            <button class="btn btn--sm" type="button" id="download-json">Download JSON</button>
-            <button class="btn btn--sm" type="button" id="paste-clipboard">Paste clipboard</button>
-            <button class="btn btn--sm" type="button" id="upload-json-btn">Import JSON file</button>
-          </div>
-          <button class="btn btn--sm" type="button" id="toggle-text-io" aria-expanded="false" aria-controls="text-io-box">
-            Import / export text
-          </button>
-          <input type="file" id="upload-json-input" accept=".json,application/json,.txt,text/plain" hidden>
-
-          <div class="text-io" id="text-io-box" hidden>
-            <textarea
-              class="text-io__area"
-              id="text-io-area"
-              rows="6"
-              spellcheck="false"
-              aria-label="Puzzle JSON or grid text"
-              placeholder='Paste puzzle JSON or grid rows (e.g. "6 . . 2")'></textarea>
+          <div class="panel__group">
+            <span class="label">Export &amp; import</span>
             <div class="btn-grid">
-              <button class="btn btn--sm btn--primary" type="button" id="import-text-apply">Load text</button>
-              <button class="btn btn--sm" type="button" id="copy-grid-text">Copy grid text</button>
+              <button class="btn btn--sm" type="button" id="copy-json">Copy JSON</button>
+              <button class="btn btn--sm" type="button" id="download-json">Download JSON</button>
+              <button class="btn btn--sm" type="button" id="paste-clipboard">Paste clipboard</button>
+              <button class="btn btn--sm" type="button" id="upload-json-btn">Import JSON file</button>
+            </div>
+            <button class="btn btn--sm" type="button" id="toggle-text-io" aria-expanded="false" aria-controls="text-io-box">
+              Import / export text
+            </button>
+            <input type="file" id="upload-json-input" accept=".json,application/json,.txt,text/plain" hidden>
+
+            <div class="text-io" id="text-io-box" hidden>
+              <textarea
+                class="text-io__area"
+                id="text-io-area"
+                rows="6"
+                spellcheck="false"
+                aria-label="Puzzle JSON or grid text"
+                placeholder='Paste puzzle JSON or grid rows (e.g. "6 . . 2")'></textarea>
+              <div class="btn-grid">
+                <button class="btn btn--sm btn--primary" type="button" id="import-text-apply">Load text</button>
+                <button class="btn btn--sm" type="button" id="copy-grid-text">Copy grid text</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section" id="play-controls" hidden>
+          <div class="panel__group">
+            <span class="label" id="level-label">Choose level</span>
+            <div class="level-list" role="group" aria-labelledby="level-label">
+              <button class="btn btn--sm level-btn" type="button" data-level="easy" aria-pressed="true">
+                <span class="level-btn__name">Level 1 · Easy</span>
+                <span class="level-btn__meta" data-level-meta="easy">6×6</span>
+              </button>
+              <button class="btn btn--sm level-btn" type="button" data-level="medium" aria-pressed="false">
+                <span class="level-btn__name">Level 2 · Medium</span>
+                <span class="level-btn__meta" data-level-meta="medium">9×9</span>
+              </button>
+              <button class="btn btn--sm level-btn" type="button" data-level="hard" aria-pressed="false">
+                <span class="level-btn__name">Level 3 · Very Hard</span>
+                <span class="level-btn__meta" data-level-meta="hard">12×14 cutout</span>
+              </button>
+            </div>
+          </div>
+
+          <p class="total" id="play-progress"></p>
+
+          <div class="panel__group">
+            <div class="btn-grid">
+              <button class="btn btn--sm" type="button" id="play-undo" disabled>Undo</button>
+              <button class="btn btn--sm" type="button" id="play-reset">Reset level</button>
+              <button class="btn btn--sm" type="button" id="play-hint">Hint</button>
+              <button class="btn btn--sm" type="button" id="play-reveal">Reveal solution</button>
             </div>
           </div>
         </div>
@@ -528,6 +660,7 @@
     const THEME_STORAGE_KEY = "shikaku-solver:theme";
     const CURRENT_STORAGE_KEY = "shikaku-solver:current";
     const PREVIOUS_STORAGE_KEY = "shikaku-solver:previous";
+    const COMPLETED_STORAGE_KEY = "shikaku-solver:completed";
 
     const SUN_ICON = '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>';
     const MOON_ICON = '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>';
@@ -547,6 +680,55 @@
         [4, 6, 14], [5, 5, 10],  [5, 10, 21], [6, 0, 8],
         [7, 7, 8],  [8, 3, 18],  [10, 2, 10], [10, 9, 10],
       ],
+    };
+
+    // Uniquely solvable levels for Play mode.
+    const PLAY_LEVELS = {
+      easy: {
+        id: "easy",
+        name: "Easy",
+        meta: "6×6",
+        rows: 6,
+        cols: 6,
+        blocked: [],
+        clues: [
+          [1, 0, 6], [1, 3, 6], [1, 5, 4], [2, 5, 4],
+          [4, 1, 4], [3, 3, 6], [4, 5, 4], [5, 0, 2],
+        ],
+      },
+      medium: {
+        id: "medium",
+        name: "Medium",
+        meta: "9×9",
+        rows: 9,
+        cols: 9,
+        blocked: [],
+        clues: [
+          [0, 2, 9], [1, 4, 8], [0, 7, 6], [3, 3, 6],
+          [4, 6, 4], [7, 0, 12], [6, 2, 4], [5, 7, 8],
+          [5, 5, 6], [8, 4, 6], [6, 6, 6], [7, 2, 2],
+          [8, 8, 4],
+        ],
+      },
+      hard: {
+        id: "hard",
+        name: "Very Hard",
+        meta: "12×14 cutout",
+        rows: 12,
+        cols: 14,
+        blocked: [
+          [0, 6], [0, 7], [1, 6], [1, 7],
+          [10, 6], [10, 7], [11, 6], [11, 7],
+        ],
+        clues: [
+          [0, 3, 6],  [0, 9, 6],  [0, 11, 6], [2, 2, 16],
+          [1, 4, 6],  [4, 7, 18], [4, 12, 16], [2, 13, 6],
+          [7, 5, 8],  [5, 0, 6],  [6, 3, 5],  [7, 10, 18],
+          [8, 12, 4], [9, 1, 8],  [8, 2, 5],  [9, 6, 8],
+          [11, 8, 4], [10, 13, 4], [11, 5, 6], [11, 12, 2],
+          [11, 0, 2],
+        ],
+      },
     };
 
     // ==============================================================
@@ -713,11 +895,65 @@
     // values[row][col] is clue (> 0), blank (0), or blocked (BLOCKED = -1).
     // ==============================================================
     const state = {
+      appMode: "solver",
       rows: 11,
       cols: 11,
       mode: "clues",
       values: makeGrid(11, 11, 0),
     };
+
+    function buildLevelValues(level) {
+      const values = makeGrid(level.rows, level.cols, 0);
+      level.blocked.forEach(([row, col]) => { values[row][col] = BLOCKED; });
+      level.clues.forEach(([row, col, value]) => { values[row][col] = value; });
+      return values;
+    }
+
+    function readCompletedLevels() {
+      try {
+        const raw = localStorage.getItem(COMPLETED_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function saveCompletedLevels(completed) {
+      try {
+        localStorage.setItem(COMPLETED_STORAGE_KEY, JSON.stringify(completed));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+
+    const playState = {
+      levelId: "easy",
+      rectsByLevel: { easy: [], medium: [], hard: [] },
+      movesByLevel: { easy: 0, medium: 0, hard: 0 },
+      completed: readCompletedLevels(),
+      previewRect: null,
+    };
+
+    function activeLevel() {
+      return PLAY_LEVELS[playState.levelId] || PLAY_LEVELS.easy;
+    }
+
+    function activeBoard() {
+      if (state.appMode === "play") {
+        const level = activeLevel();
+        return {
+          rows: level.rows,
+          cols: level.cols,
+          values: buildLevelValues(level),
+        };
+      }
+      return {
+        rows: state.rows,
+        cols: state.cols,
+        values: state.values,
+      };
+    }
 
     function collectClues(values) {
       const clues = [];
@@ -980,11 +1216,22 @@
     // ==============================================================
     // 4. RENDERING
     // ==============================================================
-    const formEl       = document.querySelector("#puzzle-form");
-    const boardEl      = document.querySelector("#board");
-    const cellsEl      = document.querySelector("#cells");
-    const regionsEl    = document.querySelector("#regions");
-    const rowsOutputEl = document.querySelector("#rows-output");
+    const formEl          = document.querySelector("#puzzle-form");
+    const ledeEl          = document.querySelector(".lede");
+    const boardEl         = document.querySelector("#board");
+    const cellsEl         = document.querySelector("#cells");
+    const regionsEl       = document.querySelector("#regions");
+    const appModeSolverEl = document.querySelector("#app-mode-solver");
+    const appModePlayEl   = document.querySelector("#app-mode-play");
+    const solverControlsEl = document.querySelector("#solver-controls");
+    const playControlsEl  = document.querySelector("#play-controls");
+    const levelButtonsEl  = document.querySelectorAll("[data-level]");
+    const playProgressEl  = document.querySelector("#play-progress");
+    const playUndoEl      = document.querySelector("#play-undo");
+    const playResetEl     = document.querySelector("#play-reset");
+    const playHintEl      = document.querySelector("#play-hint");
+    const playRevealEl    = document.querySelector("#play-reveal");
+    const rowsOutputEl    = document.querySelector("#rows-output");
     const rowsDownEl   = document.querySelector("#rows-down");
     const rowsUpEl     = document.querySelector("#rows-up");
     const colsOutputEl = document.querySelector("#cols-output");
@@ -1079,20 +1326,29 @@
     }
 
     function syncBoardCellStates() {
-      const isBlockMode = state.mode === "block";
-      const hasCutout = collectBlocked(state.values).length > 0;
-      boardEl.classList.toggle("board--cutout", hasCutout);
+      const board = activeBoard();
+      const isPlayMode = state.appMode === "play";
+      const isBlockMode = !isPlayMode && state.mode === "block";
+      const hasCutout = collectBlocked(board.values).length > 0;
 
-      for (let row = 0; row < state.rows; row++) {
-        for (let col = 0; col < state.cols; col++) {
-          const input = cellsEl.children[row * state.cols + col];
+      boardEl.classList.toggle("board--cutout", hasCutout);
+      boardEl.classList.toggle("board--play-mode", isPlayMode);
+      boardEl.classList.toggle("board--block-mode", isBlockMode);
+
+      const placedRects = isPlayMode ? playState.rectsByLevel[playState.levelId] : [];
+      const isCovered = (row, col) => placedRects.some((r) => containsCell(r, row, col));
+
+      for (let row = 0; row < board.rows; row++) {
+        for (let col = 0; col < board.cols; col++) {
+          const input = cellsEl.children[row * board.cols + col];
           if (!input) continue;
 
-          const val = state.values[row][col];
+          const val = board.values[row][col];
           const isBlocked = val === BLOCKED;
           input.classList.toggle("cell--blocked", isBlocked);
-          input.readOnly = isBlockMode || isBlocked;
-          input.tabIndex = !isBlockMode && isBlocked ? -1 : 0;
+          input.classList.toggle("cell--covered", isPlayMode && !isBlocked && isCovered(row, col));
+          input.readOnly = isPlayMode || isBlockMode || isBlocked;
+          input.tabIndex = isPlayMode || (!isBlockMode && isBlocked) ? -1 : 0;
           input.value = isBlocked ? "" : (val > 0 ? String(val) : "");
           input.setAttribute(
             "aria-label",
@@ -1100,7 +1356,7 @@
           );
 
           const isEdge = (r, c) =>
-            r < 0 || c < 0 || r >= state.rows || c >= state.cols || state.values[r][c] === BLOCKED;
+            r < 0 || c < 0 || r >= board.rows || c >= board.cols || board.values[r][c] === BLOCKED;
           input.classList.toggle("cell--edge-top", !isBlocked && isEdge(row - 1, col));
           input.classList.toggle("cell--edge-right", !isBlocked && isEdge(row, col + 1));
           input.classList.toggle("cell--edge-bottom", !isBlocked && isEdge(row + 1, col));
@@ -1110,8 +1366,9 @@
     }
 
     function renderBoard() {
-      boardEl.style.setProperty("--rows", state.rows);
-      boardEl.style.setProperty("--cols", state.cols);
+      const board = activeBoard();
+      boardEl.style.setProperty("--rows", board.rows);
+      boardEl.style.setProperty("--cols", board.cols);
       rowsOutputEl.textContent = state.rows;
       colsOutputEl.textContent = state.cols;
       rowsDownEl.disabled = state.rows <= MIN_SIZE;
@@ -1120,8 +1377,8 @@
       colsUpEl.disabled = state.cols >= MAX_SIZE;
 
       const inputs = [];
-      for (let row = 0; row < state.rows; row++) {
-        for (let col = 0; col < state.cols; col++) {
+      for (let row = 0; row < board.rows; row++) {
+        for (let col = 0; col < board.cols; col++) {
           const input = document.createElement("input");
           input.className = "cell";
           input.type = "text";
@@ -1137,7 +1394,12 @@
 
       syncBoardCellStates();
       resetResult();
-      updateTotal();
+      if (state.appMode === "play") {
+        renderPlayRegions();
+        updatePlayUI();
+      } else {
+        updateTotal();
+      }
     }
 
     function updateTotal() {
@@ -1206,6 +1468,112 @@
       boardEl.classList.add("board--solved");
     }
 
+    // ---- Play mode rendering & helpers ----
+
+    function makeBoundsRect(r1, c1, r2, c2) {
+      const top = Math.min(r1, r2);
+      const left = Math.min(c1, c2);
+      const height = Math.abs(r1 - r2) + 1;
+      const width = Math.abs(c1 - c2) + 1;
+      return { top, left, height, width };
+    }
+
+    function rectsOverlap(a, b) {
+      return (
+        a.top < b.top + b.height &&
+        b.top < a.top + a.height &&
+        a.left < b.left + b.width &&
+        b.left < a.left + a.width
+      );
+    }
+
+    function evaluatePlayRect(rect, boardValues, existingRects) {
+      let hitsBlocked = false;
+      const clues = [];
+      forEachCell(rect, (row, col) => {
+        const val = boardValues[row][col];
+        if (val === BLOCKED) hitsBlocked = true;
+        else if (val > 0) clues.push({ row, col, value: val });
+      });
+      const overlaps = existingRects.some((r) => rectsOverlap(rect, r));
+      const area = rect.height * rect.width;
+      const valid = !hitsBlocked && !overlaps && clues.length === 1 && clues[0].value === area;
+      return { hitsBlocked, overlaps, clues, area, valid };
+    }
+
+    function renderPlayRegions() {
+      const level = activeLevel();
+      const boardValues = buildLevelValues(level);
+      const rects = playState.rectsByLevel[level.id];
+      const colors = pickColors(rects);
+
+      const els = rects.map((rect, index) => {
+        const region = document.createElement("div");
+        region.className = "region region--play";
+        region.style.gridArea =
+          `${rect.top + 1} / ${rect.left + 1} / span ${rect.height} / span ${rect.width}`;
+        region.style.setProperty("--fill", colors[index]);
+        return region;
+      });
+
+      if (playState.previewRect) {
+        const evalResult = evaluatePlayRect(playState.previewRect, boardValues, rects);
+        const preview = document.createElement("div");
+        preview.className = "play-preview " + (evalResult.valid ? "play-preview--valid" : "play-preview--invalid");
+        preview.style.gridArea =
+          `${playState.previewRect.top + 1} / ${playState.previewRect.left + 1} / span ${playState.previewRect.height} / span ${playState.previewRect.width}`;
+        const badge = document.createElement("span");
+        badge.className = "play-preview__badge";
+        badge.textContent = `${playState.previewRect.height}×${playState.previewRect.width} = ${evalResult.area}`;
+        preview.appendChild(badge);
+        els.push(preview);
+      }
+
+      regionsEl.replaceChildren(...els);
+      const coveredCells = rects.reduce((sum, r) => sum + r.height * r.width, 0);
+      const playableCells = level.rows * level.cols - level.blocked.length;
+      const isSolved = rects.length === level.clues.length && coveredCells === playableCells;
+      boardEl.classList.toggle("board--solved", isSolved);
+      syncBoardCellStates();
+    }
+
+    function updatePlayUI() {
+      const level = activeLevel();
+      const rects = playState.rectsByLevel[level.id];
+      const coveredCells = rects.reduce((sum, r) => sum + r.height * r.width, 0);
+      const playableCells = level.rows * level.cols - level.blocked.length;
+      const isSolved = rects.length === level.clues.length && coveredCells === playableCells;
+
+      levelButtonsEl.forEach((btn) => {
+        const id = btn.dataset.level;
+        btn.setAttribute("aria-pressed", String(id === level.id));
+        const metaEl = btn.querySelector("[data-level-meta]");
+        if (metaEl) {
+          const done = Boolean(playState.completed[id]);
+          metaEl.textContent = `${PLAY_LEVELS[id].meta}${done ? " ✓" : ""}`;
+        }
+      });
+
+      playProgressEl.textContent =
+        `Placed ${rects.length} of ${level.clues.length} rectangles · ${coveredCells} / ${playableCells} cells.`;
+      playProgressEl.classList.toggle("total--match", isSolved);
+      playUndoEl.disabled = rects.length === 0;
+    }
+
+    function setAppMode(nextMode) {
+      state.appMode = nextMode === "play" ? "play" : "solver";
+      const isPlay = state.appMode === "play";
+      appModeSolverEl.setAttribute("aria-pressed", String(!isPlay));
+      appModePlayEl.setAttribute("aria-pressed", String(isPlay));
+      solverControlsEl.hidden = isPlay;
+      playControlsEl.hidden = !isPlay;
+      ledeEl.textContent = isPlay
+        ? "Drag across cells to draw rectangles matching each clue. Click a rectangle to remove it."
+        : "Type each clue number into its cell, leave the other cells blank, then press Solve.";
+      playState.previewRect = null;
+      renderBoard();
+    }
+
     // ==============================================================
     // 5. EVENTS
     // ==============================================================
@@ -1242,8 +1610,10 @@
     }
 
     let dragPaint = { active: false, pointerId: null, block: true };
+    let playDrag = { active: false, pointerId: null, startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
 
     function isBlockPointerGesture(event) {
+      if (state.appMode !== "solver") return false;
       if (state.mode === "block") return event.button === 0 || event.pointerType !== "mouse";
       return (
         event.shiftKey ||
@@ -1254,18 +1624,74 @@
       );
     }
 
+    function checkPlayWin() {
+      const level = activeLevel();
+      const rects = playState.rectsByLevel[level.id];
+      const coveredCells = rects.reduce((sum, r) => sum + r.height * r.width, 0);
+      const playableCells = level.rows * level.cols - level.blocked.length;
+      if (rects.length === level.clues.length && coveredCells === playableCells) {
+        playState.completed[level.id] = true;
+        saveCompletedLevels(playState.completed);
+        updatePlayUI();
+        const moves = playState.movesByLevel[level.id];
+        showStatus("success", `Solved ${level.name} in ${moves} move${moves === 1 ? "" : "s"}!`);
+      }
+    }
+
     cellsEl.addEventListener("pointerdown", (event) => {
       const cell = event.target.closest(".cell");
-      if (!cell || !isBlockPointerGesture(event)) return;
-
-      event.preventDefault();
+      if (!cell) return;
       const { row, col } = positionOf(cell);
+
+      if (state.appMode === "play") {
+        const level = activeLevel();
+        const boardValues = buildLevelValues(level);
+        if (boardValues[row][col] === BLOCKED) return;
+
+        if (event.button === 2) {
+          event.preventDefault();
+          const rects = playState.rectsByLevel[level.id];
+          const idx = rects.findIndex((r) => containsCell(r, row, col));
+          if (idx !== -1) {
+            rects.splice(idx, 1);
+            playState.movesByLevel[level.id]++;
+            showStatus("", "");
+            renderPlayRegions();
+            updatePlayUI();
+          }
+          return;
+        }
+
+        if (event.button !== 0 && event.pointerType === "mouse") return;
+        event.preventDefault();
+        playDrag = { active: true, pointerId: event.pointerId, startRow: row, startCol: col, endRow: row, endCol: col };
+        playState.previewRect = makeBoundsRect(row, col, row, col);
+        renderPlayRegions();
+        return;
+      }
+
+      if (!isBlockPointerGesture(event)) return;
+      event.preventDefault();
       const shouldBlock = state.values[row][col] !== BLOCKED;
       dragPaint = { active: true, pointerId: event.pointerId, block: shouldBlock };
       setCellBlocked(row, col, shouldBlock);
     });
 
     window.addEventListener("pointermove", (event) => {
+      if (playDrag.active && event.pointerId === playDrag.pointerId) {
+        const target = document.elementFromPoint(event.clientX, event.clientY);
+        const cell = target?.closest?.(".cell");
+        if (!cell || !cellsEl.contains(cell)) return;
+        const { row, col } = positionOf(cell);
+        if (row !== playDrag.endRow || col !== playDrag.endCol) {
+          playDrag.endRow = row;
+          playDrag.endCol = col;
+          playState.previewRect = makeBoundsRect(playDrag.startRow, playDrag.startCol, row, col);
+          renderPlayRegions();
+        }
+        return;
+      }
+
       if (!dragPaint.active || event.pointerId !== dragPaint.pointerId) return;
       const target = document.elementFromPoint(event.clientX, event.clientY);
       const cell = target?.closest?.(".cell");
@@ -1276,6 +1702,64 @@
     });
 
     function endDragPaint(event) {
+      if (playDrag.active && (!event || playDrag.pointerId === null || event.pointerId === playDrag.pointerId)) {
+        const { startRow, startCol, endRow, endCol } = playDrag;
+        playDrag.active = false;
+        playDrag.pointerId = null;
+        playState.previewRect = null;
+
+        const level = activeLevel();
+        const boardValues = buildLevelValues(level);
+        const rects = playState.rectsByLevel[level.id];
+
+        if (startRow === endRow && startCol === endCol) {
+          const existingIdx = rects.findIndex((r) => containsCell(r, startRow, startCol));
+          if (existingIdx !== -1) {
+            rects.splice(existingIdx, 1);
+            playState.movesByLevel[level.id]++;
+            showStatus("", "Removed rectangle.");
+            renderPlayRegions();
+            updatePlayUI();
+            return;
+          }
+          if (boardValues[startRow][startCol] === 1) {
+            rects.push({ top: startRow, left: startCol, height: 1, width: 1 });
+            playState.movesByLevel[level.id]++;
+            showStatus("", "");
+            renderPlayRegions();
+            updatePlayUI();
+            checkPlayWin();
+            return;
+          }
+          renderPlayRegions();
+          return;
+        }
+
+        const rect = makeBoundsRect(startRow, startCol, endRow, endCol);
+        const evalResult = evaluatePlayRect(rect, boardValues, rects);
+        if (evalResult.hitsBlocked) {
+          showStatus("error", "Rectangles cannot cover blocked cells.");
+        } else if (evalResult.overlaps) {
+          showStatus("error", "Rectangles cannot overlap. Click an existing rectangle to remove it.");
+        } else if (evalResult.clues.length === 0) {
+          showStatus("error", "Each rectangle must cover a clue number.");
+        } else if (evalResult.clues.length > 1) {
+          showStatus("error", "A rectangle can only contain one clue number.");
+        } else if (!evalResult.valid) {
+          showStatus("error", `Rectangle is ${rect.height}×${rect.width} (${evalResult.area}), but the clue is ${evalResult.clues[0].value}.`);
+        } else {
+          rects.push(rect);
+          playState.movesByLevel[level.id]++;
+          showStatus("", "");
+          renderPlayRegions();
+          updatePlayUI();
+          checkPlayWin();
+          return;
+        }
+        renderPlayRegions();
+        return;
+      }
+
       if (!dragPaint.active) return;
       if (event && dragPaint.pointerId !== null && event.pointerId !== dragPaint.pointerId) return;
       dragPaint.active = false;
@@ -1354,6 +1838,7 @@
     // Solve (also triggered by pressing Enter inside a cell).
     formEl.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (state.appMode !== "solver") return;
 
       const clues = collectClues(state.values);
       const total = sumOfClues(clues);
@@ -1387,6 +1872,77 @@
 
     modeCluesEl.addEventListener("click", () => setMode("clues"));
     modeBlockEl.addEventListener("click", () => setMode("block"));
+
+    appModeSolverEl.addEventListener("click", () => setAppMode("solver"));
+    appModePlayEl.addEventListener("click", () => setAppMode("play"));
+
+    levelButtonsEl.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playState.levelId = btn.dataset.level;
+        playState.previewRect = null;
+        renderBoard();
+        const level = activeLevel();
+        showStatus("", `Loaded ${level.name} (${level.meta}).`);
+      });
+    });
+
+    playUndoEl.addEventListener("click", () => {
+      const level = activeLevel();
+      const rects = playState.rectsByLevel[level.id];
+      if (rects.length === 0) return;
+      rects.pop();
+      playState.movesByLevel[level.id]++;
+      showStatus("", "");
+      renderPlayRegions();
+      updatePlayUI();
+    });
+
+    playResetEl.addEventListener("click", () => {
+      const level = activeLevel();
+      playState.rectsByLevel[level.id] = [];
+      playState.movesByLevel[level.id] = 0;
+      showStatus("", `Reset ${level.name}.`);
+      renderPlayRegions();
+      updatePlayUI();
+    });
+
+    function solveActiveLevel() {
+      const level = activeLevel();
+      const boardValues = buildLevelValues(level);
+      const clues = collectClues(boardValues);
+      return solvePuzzle(clues, level.rows, level.cols, buildBlockedGrid(boardValues));
+    }
+
+    playHintEl.addEventListener("click", () => {
+      const level = activeLevel();
+      const solution = solveActiveLevel();
+      if (!solution) return;
+
+      const rects = playState.rectsByLevel[level.id];
+      const sameRect = (a, b) =>
+        a.top === b.top && a.left === b.left && a.height === b.height && a.width === b.width;
+      const missing = solution.find((solRect) => !rects.some((placed) => sameRect(placed, solRect)));
+      if (!missing) return;
+
+      // Remove any player rectangles that overlap the hinted rectangle.
+      playState.rectsByLevel[level.id] = rects.filter((placed) => !rectsOverlap(placed, missing));
+      playState.rectsByLevel[level.id].push(missing);
+      playState.movesByLevel[level.id]++;
+      showStatus("", "Placed 1 hint rectangle.");
+      renderPlayRegions();
+      updatePlayUI();
+      checkPlayWin();
+    });
+
+    playRevealEl.addEventListener("click", () => {
+      const level = activeLevel();
+      const solution = solveActiveLevel();
+      if (!solution) return;
+      playState.rectsByLevel[level.id] = solution.map((r) => ({ ...r }));
+      renderPlayRegions();
+      updatePlayUI();
+      showStatus("success", `Revealed solution for ${level.name}.`);
+    });
 
     rowsDownEl.addEventListener("click", () => changeSize(-1, 0));
     rowsUpEl.addEventListener("click", () => changeSize(+1, 0));
