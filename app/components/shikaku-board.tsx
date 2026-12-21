@@ -43,8 +43,7 @@ export function evaluatePlayRect(
 
   const overlaps = existingRects.some((r) => rectsOverlap(rect, r));
   const area = rect.height * rect.width;
-  const valid =
-    !hitsBlocked && !overlaps && clues.length === 1 && clues[0].value === area;
+  const valid = !hitsBlocked && clues.length === 1 && clues[0].value === area;
 
   return { hitsBlocked, overlaps, clues, area, valid };
 }

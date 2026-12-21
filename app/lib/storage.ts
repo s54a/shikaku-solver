@@ -3,6 +3,22 @@ import { normalizePuzzleData, type PuzzleData } from "@/lib/shikaku";
 export const CURRENT_STORAGE_KEY = "shikaku-solver:current";
 export const PREVIOUS_STORAGE_KEY = "shikaku-solver:previous";
 export const COMPLETED_STORAGE_KEY = "shikaku-solver:completed";
+export const SOLVE_LOG_STORAGE_KEY = "shikaku-solver:solve-log";
+
+export interface SolveLogEntry {
+  id: string;
+  levelName: string;
+  meta: string;
+  timeSeconds: number;
+  moves: number;
+  solvedAt: string;
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
 export function readStoredSnapshot(key: string): PuzzleData | null {
   try {

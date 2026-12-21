@@ -1,13 +1,19 @@
 import * as React from "react";
 import { Contrast, Moon, Sun } from "lucide-react";
 import { DataIoPanel } from "@/components/data-io-panel";
-import { PlayPanel } from "@/components/play-panel";
+import { PlayPanel, type PlaySubMode } from "@/components/play-panel";
 import { ScreenshotOcrCard } from "@/components/screenshot-ocr-card";
 import { ShikakuBoard, evaluatePlayRect } from "@/components/shikaku-board";
 import { SolverPanel } from "@/components/solver-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useTheme } from "@/hooks/use-theme";
+import {
+  generateEndlessLevel,
+  getLevelValues,
+  type EndlessDifficulty,
+  type GeneratedLevel,
+} from "@/lib/puzzle-generator";
 import { extractPuzzleFromImage } from "@/lib/screenshot-ocr";
 import {
   BLOCKED,
@@ -31,7 +37,7 @@ import {
   resizeValues,
   solvePuzzle,
   sumOfClues,
-  type PlayLevel,
+  type CuratedLevelId,
   type PuzzleData,
   type Rect,
 } from "@/lib/shikaku";
@@ -39,9 +45,12 @@ import {
   COMPLETED_STORAGE_KEY,
   CURRENT_STORAGE_KEY,
   PREVIOUS_STORAGE_KEY,
+  SOLVE_LOG_STORAGE_KEY,
+  formatDuration,
   readStoredJson,
   readStoredSnapshot,
   writeStoredJson,
+  type SolveLogEntry,
 } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +58,14 @@ interface StatusMessage {
   kind: "" | "error" | "success";
   text: string;
 }
+
+const CURATED_ORDER: CuratedLevelId[] = [
+  "easy",
+  "warmup",
+  "medium",
+  "hard",
+  "very-hard",
+];
 
 export function ShikakuApp() {
   const { theme, toggleTheme, highContrast, toggleContrast } = useTheme();
@@ -72,25 +89,32 @@ export function ShikakuApp() {
   const [ocrBusy, setOcrBusy] = React.useState(false);
   const [ocrPreviewUrl, setOcrPreviewUrl] = React.useState<string | null>(null);
 
+  // Play mode state (Curated + Infinite + Timer + Solve Log)
+  const [playSubMode, setPlaySubMode] = React.useState<PlaySubMode>("levels");
   const [playLevelId, setPlayLevelId] =
-    React.useState<PlayLevel["id"]>("easy");
-  const [playRectsByLevel, setPlayRectsByLevel] = React.useState<
-    Record<PlayLevel["id"], Rect[]>
-  >({
-    easy: [],
-    medium: [],
-    hard: [],
-  });
-  const [playMovesByLevel, setPlayMovesByLevel] = React.useState<
-    Record<PlayLevel["id"], number>
-  >({
-    easy: 0,
-    medium: 0,
-    hard: 0,
-  });
+    React.useState<CuratedLevelId>("easy");
+  const [endlessDifficulty, setEndlessDifficulty] =
+    React.useState<EndlessDifficulty>("medium");
+  const [endlessNumber, setEndlessNumber] = React.useState(1);
+  const [endlessLevel, setEndlessLevel] =
+    React.useState<GeneratedLevel | null>(null);
+
+  const [playRectsMap, setPlayRectsMap] = React.useState<
+    Record<string, Rect[]>
+  >({});
+  const [playMovesMap, setPlayMovesMap] = React.useState<
+    Record<string, number>
+  >({});
+  const [playTimeMap, setPlayTimeMap] = React.useState<Record<string, number>>(
+    {}
+  );
+  const [playRevealedMap, setPlayRevealedMap] = React.useState<
+    Record<string, boolean>
+  >({});
   const [completedLevels, setCompletedLevels] = React.useState<
     Record<string, boolean>
   >({});
+  const [solveLog, setSolveLog] = React.useState<SolveLogEntry[]>([]);
 
   const [status, setStatus] = React.useState<StatusMessage>({
     kind: "",
@@ -107,6 +131,7 @@ export function ShikakuApp() {
     }
     setPreviousSummary(readStoredSnapshot(PREVIOUS_STORAGE_KEY));
     setCompletedLevels(readStoredJson(COMPLETED_STORAGE_KEY, {}));
+    setSolveLog(readStoredJson(SOLVE_LOG_STORAGE_KEY, []));
   }, []);
 
   React.useEffect(() => {
@@ -114,6 +139,13 @@ export function ShikakuApp() {
       if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
     };
   }, [ocrPreviewUrl]);
+
+  // Ensure an Endless level exists as soon as Infinite tab is selected
+  React.useEffect(() => {
+    if (playSubMode === "infinite" && !endlessLevel) {
+      setEndlessLevel(generateEndlessLevel(endlessNumber, endlessDifficulty));
+    }
+  }, [playSubMode, endlessLevel, endlessNumber, endlessDifficulty]);
 
   const setStatusMessage = React.useCallback(
     (kind: "" | "error" | "success", text: string) => {
@@ -314,7 +346,10 @@ export function ShikakuApp() {
       return;
     }
     if (clues.length === 0) {
-      setStatus({ kind: "error", text: "Add at least one clue before solving." });
+      setStatus({
+        kind: "error",
+        text: "Add at least one clue before solving.",
+      });
       return;
     }
     if (total !== playable) {
@@ -416,48 +451,106 @@ export function ShikakuApp() {
     }
   };
 
-  // ---- Play mode ----
-  const currentLevel = PLAY_LEVELS[playLevelId];
-  const currentLevelValues = React.useMemo(
-    () => buildLevelValues(currentLevel),
-    [currentLevel]
+  // ---- Active Play Puzzle (Curated vs Infinite) ----
+  const isInfiniteActive = playSubMode === "infinite";
+  const activePlayPuzzle =
+    isInfiniteActive && endlessLevel ? endlessLevel : PLAY_LEVELS[playLevelId];
+  const activeSessionKey = isInfiniteActive
+    ? `endless:${endlessNumber}:${endlessDifficulty}`
+    : `curated:${playLevelId}`;
+
+  const activeLevelValues = React.useMemo(
+    () =>
+      isInfiniteActive && endlessLevel
+        ? getLevelValues(endlessLevel)
+        : buildLevelValues(PLAY_LEVELS[playLevelId]),
+    [isInfiniteActive, endlessLevel, playLevelId]
   );
-  const currentPlayRects = playRectsByLevel[playLevelId];
+
+  const currentPlayRects = playRectsMap[activeSessionKey] ?? [];
+  const currentMoves = playMovesMap[activeSessionKey] ?? 0;
+  const currentElapsed = playTimeMap[activeSessionKey] ?? 0;
+  const isRevealed = Boolean(playRevealedMap[activeSessionKey]);
+
   const currentPlayCovered = currentPlayRects.reduce(
     (sum, r) => sum + r.height * r.width,
     0
   );
   const currentPlayableArea =
-    currentLevel.rows * currentLevel.cols - currentLevel.blocked.length;
+    activePlayPuzzle.rows * activePlayPuzzle.cols -
+    activePlayPuzzle.blocked.length;
   const isPlaySolved =
-    currentPlayRects.length === currentLevel.clues.length &&
+    currentPlayRects.length === activePlayPuzzle.clues.length &&
     currentPlayCovered === currentPlayableArea;
 
-  const markPlaySolvedIfComplete = (nextRects: Rect[], nextMoves: number) => {
+  // Live timer in Play mode while unsolved and not on Log tab
+  React.useEffect(() => {
+    if (
+      appMode !== "play" ||
+      playSubMode === "log" ||
+      isPlaySolved ||
+      isRevealed
+    ) {
+      return;
+    }
+    const timerId = window.setInterval(() => {
+      setPlayTimeMap((prev) => ({
+        ...prev,
+        [activeSessionKey]: (prev[activeSessionKey] ?? 0) + 1,
+      }));
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [appMode, playSubMode, isPlaySolved, isRevealed, activeSessionKey]);
+
+  const recordSolve = (
+    nextRects: Rect[],
+    nextMoves: number,
+    secondsSnapshot: number
+  ) => {
     const covered = nextRects.reduce((s, r) => s + r.height * r.width, 0);
     if (
-      nextRects.length === currentLevel.clues.length &&
-      covered === currentPlayableArea
+      nextRects.length !== activePlayPuzzle.clues.length ||
+      covered !== currentPlayableArea
     ) {
+      return;
+    }
+
+    if (!isInfiniteActive) {
       setCompletedLevels((prev) => {
-        const updated = { ...prev, [currentLevel.id]: true };
+        const updated = { ...prev, [playLevelId]: true };
         writeStoredJson(COMPLETED_STORAGE_KEY, updated);
         return updated;
       });
-      setStatus({
-        kind: "success",
-        text: `Solved ${currentLevel.name} in ${nextMoves} move${nextMoves === 1 ? "" : "s"}!`,
-      });
     }
+
+    const entry: SolveLogEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      levelName: activePlayPuzzle.name,
+      meta: activePlayPuzzle.meta,
+      timeSeconds: secondsSnapshot,
+      moves: nextMoves,
+      solvedAt: new Date().toISOString(),
+    };
+
+    setSolveLog((prev) => {
+      const updated = [entry, ...prev].slice(0, 50);
+      writeStoredJson(SOLVE_LOG_STORAGE_KEY, updated);
+      return updated;
+    });
+
+    setStatus({
+      kind: "success",
+      text: `Solved ${activePlayPuzzle.name} in ${formatDuration(secondsSnapshot)} (${nextMoves} move${nextMoves === 1 ? "" : "s"})!`,
+    });
   };
 
   const handlePlayRemoveAt = (row: number, col: number) => {
     const idx = currentPlayRects.findIndex((r) => containsCell(r, row, col));
     if (idx === -1) return;
     const nextRects = currentPlayRects.filter((_, i) => i !== idx);
-    const nextMoves = playMovesByLevel[playLevelId] + 1;
-    setPlayRectsByLevel((prev) => ({ ...prev, [playLevelId]: nextRects }));
-    setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: nextMoves }));
+    const nextMoves = currentMoves + 1;
+    setPlayRectsMap((prev) => ({ ...prev, [activeSessionKey]: nextRects }));
+    setPlayMovesMap((prev) => ({ ...prev, [activeSessionKey]: nextMoves }));
     setStatus({ kind: "", text: "Removed rectangle." });
   };
 
@@ -475,16 +568,15 @@ export function ShikakuApp() {
         handlePlayRemoveAt(startRow, startCol);
         return;
       }
-      if (currentLevelValues[startRow]?.[startCol] === 1) {
-        const nextRects = [
-          ...currentPlayRects,
-          { top: startRow, left: startCol, height: 1, width: 1 },
-        ];
-        const nextMoves = playMovesByLevel[playLevelId] + 1;
-        setPlayRectsByLevel((prev) => ({ ...prev, [playLevelId]: nextRects }));
-        setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: nextMoves }));
+      if (activeLevelValues[startRow]?.[startCol] === 1) {
+        const rect = { top: startRow, left: startCol, height: 1, width: 1 };
+        const kept = currentPlayRects.filter((r) => !rectsOverlap(r, rect));
+        const nextRects = [...kept, rect];
+        const nextMoves = currentMoves + 1;
+        setPlayRectsMap((prev) => ({ ...prev, [activeSessionKey]: nextRects }));
+        setPlayMovesMap((prev) => ({ ...prev, [activeSessionKey]: nextMoves }));
         setStatus({ kind: "", text: "" });
-        markPlaySolvedIfComplete(nextRects, nextMoves);
+        recordSolve(nextRects, nextMoves, currentElapsed);
       }
       return;
     }
@@ -492,7 +584,7 @@ export function ShikakuApp() {
     const rect = makeBoundsRect(startRow, startCol, endRow, endCol);
     const evalResult = evaluatePlayRect(
       rect,
-      currentLevelValues,
+      activeLevelValues,
       currentPlayRects
     );
 
@@ -500,11 +592,6 @@ export function ShikakuApp() {
       setStatus({
         kind: "error",
         text: "Rectangles cannot cover blocked cells.",
-      });
-    } else if (evalResult.overlaps) {
-      setStatus({
-        kind: "error",
-        text: "Rectangles cannot overlap. Click an existing rectangle to remove it.",
       });
     } else if (evalResult.clues.length === 0) {
       setStatus({
@@ -522,21 +609,30 @@ export function ShikakuApp() {
         text: `Rectangle is ${rect.height}×${rect.width} (${evalResult.area}), but the clue is ${evalResult.clues[0].value}.`,
       });
     } else {
-      const nextRects = [...currentPlayRects, rect];
-      const nextMoves = playMovesByLevel[playLevelId] + 1;
-      setPlayRectsByLevel((prev) => ({ ...prev, [playLevelId]: nextRects }));
-      setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: nextMoves }));
-      setStatus({ kind: "", text: "" });
-      markPlaySolvedIfComplete(nextRects, nextMoves);
+      // Clear any overlapped older rectangles and place the new one
+      const kept = currentPlayRects.filter((r) => !rectsOverlap(r, rect));
+      const clearedCount = currentPlayRects.length - kept.length;
+      const nextRects = [...kept, rect];
+      const nextMoves = currentMoves + 1;
+      setPlayRectsMap((prev) => ({ ...prev, [activeSessionKey]: nextRects }));
+      setPlayMovesMap((prev) => ({ ...prev, [activeSessionKey]: nextMoves }));
+      setStatus({
+        kind: "",
+        text:
+          clearedCount > 0
+            ? `Replaced ${clearedCount} overlapping rectangle${clearedCount === 1 ? "" : "s"}.`
+            : "",
+      });
+      recordSolve(nextRects, nextMoves, currentElapsed);
     }
   };
 
   const solveActivePlayLevel = () =>
     solvePuzzle(
-      collectClues(currentLevelValues),
-      currentLevel.rows,
-      currentLevel.cols,
-      buildBlockedGrid(currentLevelValues)
+      collectClues(activeLevelValues),
+      activePlayPuzzle.rows,
+      activePlayPuzzle.cols,
+      buildBlockedGrid(activeLevelValues)
     );
 
   const handlePlayHint = () => {
@@ -556,24 +652,60 @@ export function ShikakuApp() {
       ...currentPlayRects.filter((placed) => !rectsOverlap(placed, missing)),
       missing,
     ];
-    const nextMoves = playMovesByLevel[playLevelId] + 1;
-    setPlayRectsByLevel((prev) => ({ ...prev, [playLevelId]: nextRects }));
-    setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: nextMoves }));
+    const nextMoves = currentMoves + 1;
+    setPlayRectsMap((prev) => ({ ...prev, [activeSessionKey]: nextRects }));
+    setPlayMovesMap((prev) => ({ ...prev, [activeSessionKey]: nextMoves }));
     setStatus({ kind: "", text: "Placed 1 hint rectangle." });
-    markPlaySolvedIfComplete(nextRects, nextMoves);
+    recordSolve(nextRects, nextMoves, currentElapsed);
   };
 
   const handlePlayReveal = () => {
     const solution = solveActivePlayLevel();
     if (!solution) return;
-    setPlayRectsByLevel((prev) => ({
+    setPlayRevealedMap((prev) => ({ ...prev, [activeSessionKey]: true }));
+    setPlayRectsMap((prev) => ({
       ...prev,
-      [playLevelId]: solution.map((r) => ({ ...r })),
+      [activeSessionKey]: solution.map((r) => ({ ...r })),
     }));
     setStatus({
       kind: "success",
-      text: `Revealed solution for ${currentLevel.name}.`,
+      text: `Revealed solution for ${activePlayPuzzle.name}.`,
     });
+  };
+
+  const handleGenerateNewEndless = (
+    diff: EndlessDifficulty = endlessDifficulty,
+    incrementNumber = true
+  ) => {
+    const nextNum = incrementNumber ? endlessNumber + 1 : endlessNumber;
+    const nextPuzzle = generateEndlessLevel(nextNum, diff);
+    setEndlessNumber(nextNum);
+    setEndlessLevel(nextPuzzle);
+    setStatus({
+      kind: "",
+      text: `Generated ${nextPuzzle.name} (${nextPuzzle.meta}).`,
+    });
+  };
+
+  const curatedIdx = CURATED_ORDER.indexOf(playLevelId);
+  const canGoNext =
+    isInfiniteActive ||
+    (curatedIdx !== -1 && curatedIdx < CURATED_ORDER.length - 1);
+
+  const handleNextLevel = () => {
+    if (isInfiniteActive) {
+      handleGenerateNewEndless(endlessDifficulty, true);
+      return;
+    }
+    if (curatedIdx !== -1 && curatedIdx < CURATED_ORDER.length - 1) {
+      const nextId = CURATED_ORDER[curatedIdx + 1];
+      const nextLvl = PLAY_LEVELS[nextId];
+      setPlayLevelId(nextId);
+      setStatus({
+        kind: "",
+        text: `Loaded Level ${curatedIdx + 2} · ${nextLvl.name} (${nextLvl.meta}).`,
+      });
+    }
   };
 
   const solverClues = collectClues(values);
@@ -625,9 +757,9 @@ export function ShikakuApp() {
         </div>
       </header>
 
-      <p className="mb-4 max-w-[60ch] text-sm text-muted-foreground leading-snug transition-colors duration-350">
+      <p className="mb-4 max-w-[64ch] text-sm text-muted-foreground leading-snug transition-colors duration-350">
         {appMode === "play"
-          ? "Drag across cells to draw rectangles matching each clue. Click a placed rectangle to remove it."
+          ? "Drag to draw rectangles. Drawing over older boxes replaces them automatically; click a box to remove it."
           : "Type clues, block cutout cells, or press Ctrl+V to paste a game screenshot and auto-fill the board."}
       </p>
 
@@ -641,9 +773,9 @@ export function ShikakuApp() {
             appMode={appMode}
             editMode={editMode}
             highContrast={highContrast}
-            rows={appMode === "play" ? currentLevel.rows : rows}
-            cols={appMode === "play" ? currentLevel.cols : cols}
-            values={appMode === "play" ? currentLevelValues : values}
+            rows={appMode === "play" ? activePlayPuzzle.rows : rows}
+            cols={appMode === "play" ? activePlayPuzzle.cols : cols}
+            values={appMode === "play" ? activeLevelValues : values}
             solvedRects={solvedRects}
             playRects={currentPlayRects}
             isPlaySolved={isPlaySolved}
@@ -756,13 +888,24 @@ export function ShikakuApp() {
               </div>
             ) : (
               <PlayPanel
+                playSubMode={playSubMode}
                 levelId={playLevelId}
+                endlessDifficulty={endlessDifficulty}
+                endlessLevel={endlessLevel}
                 completedLevels={completedLevels}
+                solveLog={solveLog}
                 placedCount={currentPlayRects.length}
-                totalClues={currentLevel.clues.length}
+                totalClues={activePlayPuzzle.clues.length}
                 coveredCells={currentPlayCovered}
                 playableArea={currentPlayableArea}
+                elapsedSeconds={currentElapsed}
+                moves={currentMoves}
                 isSolved={isPlaySolved}
+                canGoNext={canGoNext}
+                onChangeSubMode={(tab) => {
+                  setPlaySubMode(tab);
+                  setStatus({ kind: "", text: "" });
+                }}
                 onSelectLevel={(level, idx) => {
                   setPlayLevelId(level.id);
                   setStatus({
@@ -770,28 +913,55 @@ export function ShikakuApp() {
                     text: `Loaded Level ${idx + 1} · ${level.name} (${level.meta}).`,
                   });
                 }}
+                onChangeEndlessDifficulty={(diff) => {
+                  setEndlessDifficulty(diff);
+                  handleGenerateNewEndless(diff, true);
+                }}
+                onGenerateNewEndless={() =>
+                  handleGenerateNewEndless(endlessDifficulty, true)
+                }
+                onNextLevel={handleNextLevel}
                 onUndo={() => {
                   if (currentPlayRects.length === 0) return;
-                  setPlayRectsByLevel((prev) => ({
+                  setPlayRectsMap((prev) => ({
                     ...prev,
-                    [playLevelId]: prev[playLevelId].slice(0, -1),
+                    [activeSessionKey]: currentPlayRects.slice(0, -1),
                   }));
-                  setPlayMovesByLevel((prev) => ({
+                  setPlayMovesMap((prev) => ({
                     ...prev,
-                    [playLevelId]: prev[playLevelId] + 1,
+                    [activeSessionKey]: currentMoves + 1,
                   }));
                   setStatus({ kind: "", text: "" });
                 }}
                 onReset={() => {
-                  setPlayRectsByLevel((prev) => ({
+                  setPlayRectsMap((prev) => ({
                     ...prev,
-                    [playLevelId]: [],
+                    [activeSessionKey]: [],
                   }));
-                  setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: 0 }));
-                  setStatus({ kind: "", text: `Reset ${currentLevel.name}.` });
+                  setPlayMovesMap((prev) => ({
+                    ...prev,
+                    [activeSessionKey]: 0,
+                  }));
+                  setPlayTimeMap((prev) => ({
+                    ...prev,
+                    [activeSessionKey]: 0,
+                  }));
+                  setPlayRevealedMap((prev) => ({
+                    ...prev,
+                    [activeSessionKey]: false,
+                  }));
+                  setStatus({
+                    kind: "",
+                    text: `Reset ${activePlayPuzzle.name}.`,
+                  });
                 }}
                 onHint={handlePlayHint}
                 onReveal={handlePlayReveal}
+                onClearLog={() => {
+                  setSolveLog([]);
+                  writeStoredJson(SOLVE_LOG_STORAGE_KEY, []);
+                  setStatus({ kind: "", text: "Cleared solve history." });
+                }}
               />
             )}
 
