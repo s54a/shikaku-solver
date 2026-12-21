@@ -14,8 +14,12 @@ const THEME_INIT_SCRIPT = `(() => {
     const theme = (saved === "dark" || saved === "light") ? saved : preferred;
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
+
+    const contrast = localStorage.getItem("shikaku-solver:contrast") === "high" ? "high" : "normal";
+    document.documentElement.dataset.contrast = contrast;
   } catch {
     document.documentElement.dataset.theme = "light";
+    document.documentElement.dataset.contrast = "normal";
   }
 })();`;
 
@@ -25,6 +29,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#17233b" />
+  <g stroke="#17233b" stroke-width="3" stroke-linejoin="round">
+    <!-- Top-left 2x2 (4) -->
+    <rect x="6" y="6" width="26" height="26" rx="4" fill="#ff3b8b" />
+    <!-- Top-right 1x2 (2) -->
+    <rect x="32" y="6" width="26" height="13" rx="3" fill="#3b76ff" />
+    <!-- Middle-right 2x2 (4) -->
+    <rect x="32" y="19" width="26" height="26" rx="4" fill="#ffd23f" />
+    <!-- Bottom-left 2x2 (4) -->
+    <rect x="6" y="32" width="26" height="26" rx="4" fill="#00d4a1" />
+    <!-- Bottom-right 1x2 (2) -->
+    <rect x="32" y="45" width="26" height="13" rx="3" fill="#ff7f2a" />
+  </g>
+  <!-- Crisp clue dots/marks for Shikaku identity -->
+  <g fill="#17233b">
+    <circle cx="15" cy="15" r="2.6" />
+    <circle cx="49" cy="12.5" r="2.2" />
+    <circle cx="45" cy="32" r="2.6" />
+    <circle cx="23" cy="45" r="2.6" />
+    <circle cx="41" cy="51.5" r="2.2" />
+  </g>
+</svg>
