@@ -56,8 +56,15 @@ export interface PuzzleSnapshot {
   savedAt: string;
 }
 
+export type CuratedLevelId =
+  | "easy"
+  | "warmup"
+  | "medium"
+  | "hard"
+  | "very-hard";
+
 export interface PlayLevel {
-  id: "easy" | "medium" | "hard";
+  id: CuratedLevelId;
   name: string;
   meta: string;
   rows: number;
@@ -85,7 +92,7 @@ export const LEVEL_39 = {
   ] as [number, number, number][],
 };
 
-export const PLAY_LEVELS: Record<PlayLevel["id"], PlayLevel> = {
+export const PLAY_LEVELS: Record<CuratedLevelId, PlayLevel> = {
   easy: {
     id: "easy",
     name: "Easy",
@@ -102,6 +109,27 @@ export const PLAY_LEVELS: Record<PlayLevel["id"], PlayLevel> = {
       [3, 3, 6],
       [4, 5, 4],
       [5, 0, 2],
+    ],
+  },
+  warmup: {
+    id: "warmup",
+    name: "Warmup",
+    meta: "7×8",
+    rows: 7,
+    cols: 8,
+    blocked: [],
+    clues: [
+      [0, 0, 4],
+      [0, 2, 4],
+      [1, 6, 9],
+      [2, 1, 4],
+      [2, 3, 6],
+      [3, 5, 4],
+      [5, 7, 6],
+      [4, 0, 3],
+      [4, 4, 8],
+      [6, 1, 2],
+      [6, 3, 6],
     ],
   },
   medium: {
@@ -129,6 +157,40 @@ export const PLAY_LEVELS: Record<PlayLevel["id"], PlayLevel> = {
   },
   hard: {
     id: "hard",
+    name: "Hard",
+    meta: "10×12 cutout",
+    rows: 10,
+    cols: 12,
+    blocked: [
+      [0, 5],
+      [0, 6],
+      [9, 5],
+      [9, 6],
+    ],
+    clues: [
+      [0, 0, 4],
+      [2, 4, 6],
+      [0, 8, 4],
+      [0, 10, 9],
+      [2, 0, 8],
+      [6, 6, 12],
+      [3, 7, 8],
+      [5, 1, 10],
+      [6, 3, 8],
+      [5, 9, 12],
+      [5, 11, 7],
+      [7, 4, 4],
+      [6, 7, 4],
+      [7, 2, 4],
+      [8, 5, 4],
+      [9, 0, 4],
+      [8, 7, 4],
+      [9, 2, 2],
+      [9, 10, 2],
+    ],
+  },
+  "very-hard": {
+    id: "very-hard",
     name: "Very Hard",
     meta: "12×14 cutout",
     rows: 12,
