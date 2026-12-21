@@ -1,28 +1,13 @@
 import * as React from "react";
-import {
-  Check,
-  ClipboardPaste,
-  Copy,
-  Download,
-  Eye,
-  FileText,
-  ImagePlus,
-  Lightbulb,
-  Loader2,
-  Minus,
-  Moon,
-  Plus,
-  RotateCcw,
-  Sun,
-  Trash2,
-  Undo2,
-  Upload,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Moon, Sun } from "lucide-react";
+import { DataIoPanel } from "@/components/data-io-panel";
+import { PlayPanel } from "@/components/play-panel";
+import { ScreenshotOcrCard } from "@/components/screenshot-ocr-card";
+import { ShikakuBoard, evaluatePlayRect } from "@/components/shikaku-board";
+import { SolverPanel } from "@/components/solver-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import { ShikakuBoard, evaluatePlayRect } from "@/components/shikaku-board";
+import { useTheme } from "@/hooks/use-theme";
 import { extractPuzzleFromImage } from "@/lib/screenshot-ocr";
 import {
   BLOCKED,
@@ -32,7 +17,6 @@ import {
   PLAY_LEVELS,
   buildBlockedGrid,
   buildLevelValues,
-  collectBlocked,
   collectClues,
   containsCell,
   countPlayableCells,
@@ -45,77 +29,32 @@ import {
   parsePuzzleInput,
   rectsOverlap,
   resizeValues,
-  serializePuzzleGridText,
   solvePuzzle,
   sumOfClues,
   type PlayLevel,
   type PuzzleData,
   type Rect,
 } from "@/lib/shikaku";
+import {
+  COMPLETED_STORAGE_KEY,
+  CURRENT_STORAGE_KEY,
+  PREVIOUS_STORAGE_KEY,
+  readStoredJson,
+  readStoredSnapshot,
+  writeStoredJson,
+} from "@/lib/storage";
 import { cn } from "@/lib/utils";
-
-const THEME_STORAGE_KEY = "shikaku-solver:theme";
-const CURRENT_STORAGE_KEY = "shikaku-solver:current";
-const PREVIOUS_STORAGE_KEY = "shikaku-solver:previous";
-const COMPLETED_STORAGE_KEY = "shikaku-solver:completed";
 
 interface StatusMessage {
   kind: "" | "error" | "success";
   text: string;
 }
 
-function readStoredSnapshot(key: string): PuzzleData | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return null;
-    return normalizePuzzleData(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredJson(key: string, value: unknown): boolean {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy copy fallback.
-    }
-  }
-
-  const probe = document.createElement("textarea");
-  probe.value = text;
-  probe.setAttribute("readonly", "");
-  probe.style.position = "fixed";
-  probe.style.opacity = "0";
-  document.body.appendChild(probe);
-  probe.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    copied = false;
-  }
-  document.body.removeChild(probe);
-  return copied;
-}
-
 export function ShikakuApp() {
-  const [theme, setTheme] = React.useState<"light" | "dark">("light");
+  const { theme, toggleTheme } = useTheme();
   const [appMode, setAppMode] = React.useState<"solver" | "play">("solver");
   const [editMode, setEditMode] = React.useState<"clues" | "block">("clues");
 
-  // Solver state
   const [rows, setRows] = React.useState(11);
   const [cols, setCols] = React.useState(11);
   const [values, setValues] = React.useState<number[][]>(() =>
@@ -129,14 +68,9 @@ export function ShikakuApp() {
     Set<string>
   >(() => new Set());
 
-  // Text IO & Screenshot OCR UI state
-  const [textIoOpen, setTextIoOpen] = React.useState(false);
-  const [textIoValue, setTextIoValue] = React.useState("");
   const [ocrBusy, setOcrBusy] = React.useState(false);
   const [ocrPreviewUrl, setOcrPreviewUrl] = React.useState<string | null>(null);
-  const [dropActive, setDropActive] = React.useState(false);
 
-  // Play mode state
   const [playLevelId, setPlayLevelId] =
     React.useState<PlayLevel["id"]>("easy");
   const [playRectsByLevel, setPlayRectsByLevel] = React.useState<
@@ -162,16 +96,7 @@ export function ShikakuApp() {
     text: "",
   });
 
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const imageInputRef = React.useRef<HTMLInputElement>(null);
-  const textAreaRef = React.useRef<HTMLTextAreaElement>(null);
-
-  // Hydrate theme, auto-saved board, previous snapshot, and completed levels on mount
   React.useEffect(() => {
-    const docTheme =
-      document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    setTheme(docTheme);
-
     const savedCurrent = readStoredSnapshot(CURRENT_STORAGE_KEY);
     if (savedCurrent) {
       setRows(savedCurrent.rows);
@@ -179,40 +104,22 @@ export function ShikakuApp() {
       setValues(savedCurrent.values);
       setAutosaveNote("Restored auto-saved board");
     }
-
     setPreviousSummary(readStoredSnapshot(PREVIOUS_STORAGE_KEY));
-
-    try {
-      const raw = localStorage.getItem(COMPLETED_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") {
-          setCompletedLevels(parsed);
-        }
-      }
-    } catch {
-      // Ignore storage errors.
-    }
+    setCompletedLevels(readStoredJson(COMPLETED_STORAGE_KEY, {}));
   }, []);
 
-  // Clean up object URL on unmount / change
   React.useEffect(() => {
     return () => {
       if (ocrPreviewUrl) URL.revokeObjectURL(ocrPreviewUrl);
     };
   }, [ocrPreviewUrl]);
 
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    document.documentElement.classList.toggle("dark", next === "dark");
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage errors.
-    }
-  };
+  const setStatusMessage = React.useCallback(
+    (kind: "" | "error" | "success", text: string) => {
+      setStatus({ kind, text });
+    },
+    []
+  );
 
   const persistCurrent = (
     nextRows: number,
@@ -250,21 +157,16 @@ export function ShikakuApp() {
       lowConf = [] as [number, number][],
     } = {}
   ) => {
-    if (savePrevious) {
-      archiveAsPrevious(rows, cols, values);
-    }
+    if (savePrevious) archiveAsPrevious(rows, cols, values);
     const nextValues = puzzle.values.map((r) => [...r]);
     setRows(puzzle.rows);
     setCols(puzzle.cols);
     setValues(nextValues);
     setSolvedRects(null);
-    setLowConfidenceCells(
-      new Set(lowConf.map(([r, c]) => `${r},${c}`))
-    );
+    setLowConfidenceCells(new Set(lowConf.map(([r, c]) => `${r},${c}`)));
     persistCurrent(puzzle.rows, puzzle.cols, nextValues, note);
   };
 
-  // ---- Screenshot OCR ----
   const handleImageBlob = React.useCallback(
     async (blob: Blob, sourceLabel: string) => {
       if (ocrBusy) return;
@@ -297,14 +199,14 @@ export function ShikakuApp() {
         const total = sumOfClues(collectClues(result.values));
         const blockedPart =
           result.blockedCount > 0 ? `, ${result.blockedCount} blocked` : "";
-        const mismatchNote =
+        const checksumNote =
           total === playable
             ? " Checksum matches — ready to solve!"
             : ` Clues sum to ${total}/${playable}; verify any highlighted cells.`;
 
         setStatus({
           kind: total === playable ? "success" : "",
-          text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}).${mismatchNote}`,
+          text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}).${checksumNote}`,
         });
       } catch (err) {
         setStatus({
@@ -322,12 +224,9 @@ export function ShikakuApp() {
     [ocrBusy, rows, cols, values]
   );
 
-  // Global Ctrl+V / Cmd+V paste for screenshots
   React.useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === "TEXTAREA") return;
-
+      if (document.activeElement?.tagName === "TEXTAREA") return;
       const items = event.clipboardData?.items;
       if (!items) return;
 
@@ -347,42 +246,6 @@ export function ShikakuApp() {
     return () => window.removeEventListener("paste", handlePaste);
   }, [handleImageBlob]);
 
-  const handlePasteImageButton = async () => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.clipboard ||
-      typeof navigator.clipboard.read !== "function"
-    ) {
-      setStatus({
-        kind: "",
-        text: "Press Ctrl+V (or Cmd+V) anywhere on the page to paste a screenshot.",
-      });
-      return;
-    }
-
-    try {
-      const clipboardItems = await navigator.clipboard.read();
-      for (const item of clipboardItems) {
-        const imageType = item.types.find((t) => t.startsWith("image/"));
-        if (imageType) {
-          const blob = await item.getType(imageType);
-          await handleImageBlob(blob, "clipboard image");
-          return;
-        }
-      }
-      setStatus({
-        kind: "error",
-        text: "No image found on clipboard. Copy a screenshot or press Ctrl+V.",
-      });
-    } catch {
-      setStatus({
-        kind: "",
-        text: "Press Ctrl+V (or Cmd+V) directly on the page to paste your screenshot.",
-      });
-    }
-  };
-
-  // ---- Solver actions ----
   const handleCellChange = (row: number, col: number, value: number) => {
     const next = values.map((r, rIdx) =>
       rIdx === row ? r.map((v, cIdx) => (cIdx === col ? value : v)) : r
@@ -415,7 +278,7 @@ export function ShikakuApp() {
     persistCurrent(rows, cols, next);
   };
 
-  const changeSize = (rowDelta: number, colDelta: number) => {
+  const handleChangeSize = (rowDelta: number, colDelta: number) => {
     const newRows = Math.min(MAX_SIZE, Math.max(MIN_SIZE, rows + rowDelta));
     const newCols = Math.min(MAX_SIZE, Math.max(MIN_SIZE, cols + colDelta));
     if (newRows === rows && newCols === cols) return;
@@ -450,10 +313,7 @@ export function ShikakuApp() {
       return;
     }
     if (clues.length === 0) {
-      setStatus({
-        kind: "error",
-        text: "Add at least one clue before solving.",
-      });
+      setStatus({ kind: "error", text: "Add at least one clue before solving." });
       return;
     }
     if (total !== playable) {
@@ -464,12 +324,7 @@ export function ShikakuApp() {
       return;
     }
 
-    const solution = solvePuzzle(
-      clues,
-      rows,
-      cols,
-      buildBlockedGrid(values)
-    );
+    const solution = solvePuzzle(clues, rows, cols, buildBlockedGrid(values));
     if (!solution) {
       setStatus({
         kind: "error",
@@ -536,8 +391,7 @@ export function ShikakuApp() {
     });
   };
 
-  // ---- Export & Import ----
-  const importFromRawText = (rawText: string, sourceLabel: string) => {
+  const handleImportRawText = (rawText: string, sourceLabel: string) => {
     try {
       const puzzle = parsePuzzleInput(rawText);
       applySolverPuzzle(puzzle, {
@@ -561,82 +415,7 @@ export function ShikakuApp() {
     }
   };
 
-  const handleCopyJson = async () => {
-    const json = JSON.stringify(createSnapshot(rows, cols, values), null, 2);
-    const ok = await copyTextToClipboard(json);
-    if (ok) {
-      setStatus({ kind: "success", text: "Copied puzzle JSON to clipboard." });
-    } else {
-      setTextIoOpen(true);
-      setTextIoValue(json);
-      setStatus({
-        kind: "error",
-        text: "Clipboard write is blocked—copy the JSON from the text box below.",
-      });
-    }
-  };
-
-  const handleDownloadJson = () => {
-    const json = JSON.stringify(createSnapshot(rows, cols, values), null, 2);
-    const filename = `shikaku-${rows}x${cols}.json`;
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    setStatus({ kind: "success", text: `Downloaded ${filename}.` });
-  };
-
-  const handlePasteTextClipboard = async () => {
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.clipboard?.readText
-    ) {
-      setTextIoOpen(true);
-      setTextIoValue("");
-      setTimeout(() => textAreaRef.current?.focus(), 0);
-      setStatus({
-        kind: "error",
-        text: "Clipboard reading is unavailable—paste puzzle text below and click Load text.",
-      });
-      return;
-    }
-
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text.trim()) {
-        setStatus({ kind: "error", text: "Clipboard is empty." });
-        return;
-      }
-      importFromRawText(text, "clipboard");
-    } catch {
-      setTextIoOpen(true);
-      setTextIoValue("");
-      setTimeout(() => textAreaRef.current?.focus(), 0);
-      setStatus({
-        kind: "error",
-        text: "Clipboard permission was denied—paste puzzle text below and click Load text.",
-      });
-    }
-  };
-
-  const handleCopyGridText = async () => {
-    const gridText = serializePuzzleGridText(values);
-    setTextIoValue(gridText);
-    const ok = await copyTextToClipboard(gridText);
-    setStatus({
-      kind: ok ? "success" : "error",
-      text: ok
-        ? "Copied grid text to clipboard."
-        : "Clipboard write is blocked—copy the grid text from the box.",
-    });
-  };
-
-  // ---- Play Mode Actions ----
+  // ---- Play mode ----
   const currentLevel = PLAY_LEVELS[playLevelId];
   const currentLevelValues = React.useMemo(
     () => buildLevelValues(currentLevel),
@@ -751,15 +530,13 @@ export function ShikakuApp() {
     }
   };
 
-  const solveActivePlayLevel = () => {
-    const clues = collectClues(currentLevelValues);
-    return solvePuzzle(
-      clues,
+  const solveActivePlayLevel = () =>
+    solvePuzzle(
+      collectClues(currentLevelValues),
       currentLevel.rows,
       currentLevel.cols,
       buildBlockedGrid(currentLevelValues)
     );
-  };
 
   const handlePlayHint = () => {
     const solution = solveActivePlayLevel();
@@ -798,24 +575,17 @@ export function ShikakuApp() {
     });
   };
 
-  // Active board metrics
   const solverClues = collectClues(values);
   const solverTotal = sumOfClues(solverClues);
   const solverPlayable = countPlayableCells(rows, cols, values);
   const solverBlocked = rows * cols - solverPlayable;
 
-  const activeRows = appMode === "play" ? currentLevel.rows : rows;
-  const activeCols = appMode === "play" ? currentLevel.cols : cols;
-  const activeValues = appMode === "play" ? currentLevelValues : values;
-
   return (
     <main className="mx-auto max-w-[1080px] px-5 py-8 pb-16">
       <header className="mb-3 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <h1 className="m-0 text-4xl font-extrabold leading-none tracking-tight sm:text-5xl">
-            Shikaku solver
-          </h1>
-        </div>
+        <h1 className="m-0 text-4xl font-extrabold leading-none tracking-tight sm:text-5xl">
+          Shikaku solver
+        </h1>
 
         <Button
           type="button"
@@ -827,12 +597,16 @@ export function ShikakuApp() {
             theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
           }
         >
-          {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          {theme === "dark" ? (
+            <Sun className="size-4" />
+          ) : (
+            <Moon className="size-4" />
+          )}
           <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
         </Button>
       </header>
 
-      <p className="mb-8 max-w-[56ch] text-muted-foreground leading-relaxed theme-surface">
+      <p className="mb-8 max-w-[56ch] text-muted-foreground leading-relaxed transition-colors duration-350">
         {appMode === "play"
           ? "Drag across cells to draw rectangles matching each clue. Click a placed rectangle to remove it."
           : "Type clues, block cutout cells, or press Ctrl+V to paste a game screenshot and auto-fill the board."}
@@ -847,9 +621,9 @@ export function ShikakuApp() {
           <ShikakuBoard
             appMode={appMode}
             editMode={editMode}
-            rows={activeRows}
-            cols={activeCols}
-            values={activeValues}
+            rows={appMode === "play" ? currentLevel.rows : rows}
+            cols={appMode === "play" ? currentLevel.cols : cols}
+            values={appMode === "play" ? currentLevelValues : values}
             solvedRects={solvedRects}
             playRects={currentPlayRects}
             isPlaySolved={isPlaySolved}
@@ -863,7 +637,6 @@ export function ShikakuApp() {
 
         <Card className="w-full">
           <CardContent className="flex flex-col gap-5 pt-4">
-            {/* Workspace mode switch */}
             <div
               className="grid grid-cols-2 gap-2"
               role="group"
@@ -897,507 +670,80 @@ export function ShikakuApp() {
 
             {appMode === "solver" ? (
               <div className="flex flex-col gap-5">
-                {/* Dimensions */}
-                <div className="flex flex-wrap gap-5">
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-sm font-semibold" id="rows-label">
-                      Rows
-                    </span>
-                    <div
-                      className="flex items-center gap-2"
-                      role="group"
-                      aria-labelledby="rows-label"
-                    >
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={rows <= MIN_SIZE}
-                        onClick={() => changeSize(-1, 0)}
-                        aria-label="Fewer rows"
-                      >
-                        <Minus className="size-4" />
-                      </Button>
-                      <output
-                        className="min-w-[2.5ch] text-center text-xl font-extrabold tabular-nums"
-                        aria-live="polite"
-                      >
-                        {rows}
-                      </output>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={rows >= MAX_SIZE}
-                        onClick={() => changeSize(1, 0)}
-                        aria-label="More rows"
-                      >
-                        <Plus className="size-4" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-sm font-semibold" id="cols-label">
-                      Columns
-                    </span>
-                    <div
-                      className="flex items-center gap-2"
-                      role="group"
-                      aria-labelledby="cols-label"
-                    >
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={cols <= MIN_SIZE}
-                        onClick={() => changeSize(0, -1)}
-                        aria-label="Fewer columns"
-                      >
-                        <Minus className="size-4" />
-                      </Button>
-                      <output
-                        className="min-w-[2.5ch] text-center text-xl font-extrabold tabular-nums"
-                        aria-live="polite"
-                      >
-                        {cols}
-                      </output>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="outline"
-                        disabled={cols >= MAX_SIZE}
-                        onClick={() => changeSize(0, 1)}
-                        aria-label="More columns"
-                      >
-                        <Plus className="size-4" />
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Edit mode */}
-                <div className="flex flex-col gap-2">
-                  <span className="text-sm font-semibold" id="edit-mode-label">
-                    Edit mode
-                  </span>
-                  <div
-                    className="grid grid-cols-2 gap-2"
-                    role="group"
-                    aria-labelledby="edit-mode-label"
-                  >
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={editMode === "clues" ? "default" : "outline"}
-                      aria-pressed={editMode === "clues"}
-                      onClick={() => setEditMode("clues")}
-                    >
-                      Enter clues
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={editMode === "block" ? "default" : "outline"}
-                      aria-pressed={editMode === "block"}
-                      onClick={() => setEditMode("block")}
-                    >
-                      Block cells
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-snug">
-                    {editMode === "block"
-                      ? "Click or drag across cells to block or unblock cutouts."
-                      : "Shift/Ctrl/middle/right-click or type # to block cells."}
-                  </p>
-                </div>
-
-                {/* Totals + autosave */}
-                <div className="flex flex-col gap-1">
-                  <p
-                    className={cn(
-                      "text-sm tabular-nums text-muted-foreground theme-surface",
-                      solverPlayable > 0 &&
-                        solverTotal === solverPlayable &&
-                        "font-semibold text-[var(--ok)]"
-                    )}
-                  >
-                    {solverBlocked > 0
-                      ? `Clues add up to ${solverTotal} of ${solverPlayable} playable cells (${solverBlocked} blocked).`
-                      : `Clues add up to ${solverTotal} of ${solverPlayable} cells.`}
-                  </p>
-                  <p
-                    className="text-xs text-muted-foreground"
-                    aria-live="polite"
-                  >
-                    {autosaveNote}
-                  </p>
-                </div>
-
-                {/* Primary Solver Actions */}
-                <div className="flex flex-col gap-2">
-                  <Button type="submit" variant="default">
-                    Solve
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!previousSummary}
-                    onClick={handleLoadPrevious}
-                  >
-                    {previousSummary
-                      ? `Load previous (${previousSummary.rows}×${previousSummary.cols} · ${previousSummary.clueCount} clues${previousSummary.blockedCount > 0 ? ` · ${previousSummary.blockedCount} blocked` : ""})`
-                      : "Load previous"}
-                  </Button>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleLoadExample}
-                    >
-                      Load example
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleClearBoard}
-                    >
-                      <Trash2 className="size-3.5" />
-                      Clear board
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Screenshot OCR Import */}
-                <div
-                  className={cn(
-                    "theme-surface flex flex-col gap-2 rounded-lg border-2 border-dashed p-3",
-                    dropActive
-                      ? "border-ring bg-accent/60"
-                      : "border-border bg-muted/40"
-                  )}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    setDropActive(true);
-                  }}
-                  onDragLeave={() => setDropActive(false)}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    setDropActive(false);
-                    const file = event.dataTransfer.files?.[0];
-                    if (file && file.type.startsWith("image/")) {
-                      void handleImageBlob(file, file.name);
-                    }
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold">
-                      Screenshot OCR
-                    </span>
-                    <Badge variant="secondary">Offline WASM</Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-snug">
-                    Paste a game screenshot (<kbd className="font-mono font-semibold">Ctrl+V</kbd>) or drop an image to auto-fill the grid.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={ocrBusy}
-                      onClick={handlePasteImageButton}
-                    >
-                      {ocrBusy ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <ClipboardPaste className="size-3.5" />
-                      )}
-                      Paste image
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={ocrBusy}
-                      onClick={() => imageInputRef.current?.click()}
-                    >
-                      <ImagePlus className="size-3.5" />
-                      Upload image
-                    </Button>
-                  </div>
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    onChange={(event) => {
-                      const file = event.currentTarget.files?.[0];
-                      event.currentTarget.value = "";
-                      if (file) void handleImageBlob(file, file.name);
-                    }}
-                  />
-                  {ocrPreviewUrl && (
-                    <div className="mt-1 flex items-center gap-2">
-                      <img
-                        src={ocrPreviewUrl}
-                        alt="Uploaded puzzle screenshot preview"
-                        className="h-14 w-auto rounded border border-border object-contain"
-                      />
-                      <span className="text-xs text-muted-foreground">
-                        Amber cells (if any) had lower OCR confidence.
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Export & Import */}
-                <div className="flex flex-col gap-2">
-                  <span className="text-sm font-semibold">
-                    Export &amp; import
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleCopyJson}
-                    >
-                      <Copy className="size-3.5" />
-                      Copy JSON
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleDownloadJson}
-                    >
-                      <Download className="size-3.5" />
-                      Download JSON
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handlePasteTextClipboard}
-                    >
-                      <ClipboardPaste className="size-3.5" />
-                      Paste text
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Upload className="size-3.5" />
-                      Import JSON
-                    </Button>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    aria-expanded={textIoOpen}
-                    onClick={() => {
-                      if (!textIoOpen) {
-                        setTextIoValue(
-                          JSON.stringify(
-                            createSnapshot(rows, cols, values),
-                            null,
-                            2
-                          )
-                        );
-                      }
-                      setTextIoOpen((open) => !open);
-                    }}
-                  >
-                    <FileText className="size-3.5" />
-                    Import / export text
-                  </Button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json,.txt,text/plain"
-                    hidden
-                    onChange={async (event) => {
-                      const file = event.currentTarget.files?.[0];
-                      event.currentTarget.value = "";
-                      if (!file) return;
-                      try {
-                        const content = await file.text();
-                        importFromRawText(content, file.name);
-                      } catch {
-                        setStatus({
-                          kind: "error",
-                          text: `Failed to read ${file.name}.`,
-                        });
-                      }
-                    }}
-                  />
-
-                  {textIoOpen && (
-                    <div className="mt-1 flex flex-col gap-2">
-                      <Textarea
-                        ref={textAreaRef}
-                        rows={6}
-                        spellCheck={false}
-                        aria-label="Puzzle JSON or grid text"
-                        placeholder='Paste puzzle JSON or grid rows (e.g. "6 . # 2")'
-                        value={textIoValue}
-                        onChange={(e) => setTextIoValue(e.target.value)}
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="default"
-                          onClick={() => importFromRawText(textIoValue, "text")}
-                        >
-                          Load text
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={handleCopyGridText}
-                        >
-                          Copy grid text
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <SolverPanel
+                  rows={rows}
+                  cols={cols}
+                  editMode={editMode}
+                  totalClues={solverTotal}
+                  playableCells={solverPlayable}
+                  blockedCells={solverBlocked}
+                  autosaveNote={autosaveNote}
+                  previousSummary={previousSummary}
+                  onChangeSize={handleChangeSize}
+                  onChangeEditMode={setEditMode}
+                  onLoadPrevious={handleLoadPrevious}
+                  onLoadExample={handleLoadExample}
+                  onClearBoard={handleClearBoard}
+                />
+                <ScreenshotOcrCard
+                  ocrBusy={ocrBusy}
+                  previewUrl={ocrPreviewUrl}
+                  onImageFile={(blob, label) => void handleImageBlob(blob, label)}
+                  onStatusMessage={setStatusMessage}
+                />
+                <DataIoPanel
+                  rows={rows}
+                  cols={cols}
+                  values={values}
+                  onImportRawText={handleImportRawText}
+                  onStatusMessage={setStatusMessage}
+                />
               </div>
             ) : (
-              /* Play Mode Panel */
-              <div className="flex flex-col gap-5">
-                <div className="flex flex-col gap-2">
-                  <span className="text-sm font-semibold" id="level-label">
-                    Choose level
-                  </span>
-                  <div
-                    className="flex flex-col gap-2"
-                    role="group"
-                    aria-labelledby="level-label"
-                  >
-                    {(Object.values(PLAY_LEVELS) as PlayLevel[]).map(
-                      (level, idx) => {
-                        const isSelected = playLevelId === level.id;
-                        const isDone = Boolean(completedLevels[level.id]);
-                        return (
-                          <Button
-                            key={level.id}
-                            type="button"
-                            size="sm"
-                            variant={isSelected ? "default" : "outline"}
-                            className="justify-between w-full"
-                            aria-pressed={isSelected}
-                            onClick={() => {
-                              setPlayLevelId(level.id);
-                              setStatus({
-                                kind: "",
-                                text: `Loaded Level ${idx + 1} · ${level.name} (${level.meta}).`,
-                              });
-                            }}
-                          >
-                            <span>
-                              Level {idx + 1} · {level.name}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-xs opacity-80 tabular-nums">
-                              {level.meta}
-                              {isDone && <Check className="size-3.5" />}
-                            </span>
-                          </Button>
-                        );
-                      }
-                    )}
-                  </div>
-                </div>
-
-                <p
-                  className={cn(
-                    "text-sm tabular-nums text-muted-foreground theme-surface",
-                    isPlaySolved && "font-semibold text-[var(--ok)]"
-                  )}
-                >
-                  Placed {currentPlayRects.length} of{" "}
-                  {currentLevel.clues.length} rectangles · {currentPlayCovered}{" "}
-                  / {currentPlayableArea} cells.
-                </p>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={currentPlayRects.length === 0}
-                    onClick={() => {
-                      if (currentPlayRects.length === 0) return;
-                      setPlayRectsByLevel((prev) => ({
-                        ...prev,
-                        [playLevelId]: prev[playLevelId].slice(0, -1),
-                      }));
-                      setPlayMovesByLevel((prev) => ({
-                        ...prev,
-                        [playLevelId]: prev[playLevelId] + 1,
-                      }));
-                      setStatus({ kind: "", text: "" });
-                    }}
-                  >
-                    <Undo2 className="size-3.5" />
-                    Undo
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setPlayRectsByLevel((prev) => ({
-                        ...prev,
-                        [playLevelId]: [],
-                      }));
-                      setPlayMovesByLevel((prev) => ({
-                        ...prev,
-                        [playLevelId]: 0,
-                      }));
-                      setStatus({
-                        kind: "",
-                        text: `Reset ${currentLevel.name}.`,
-                      });
-                    }}
-                  >
-                    <RotateCcw className="size-3.5" />
-                    Reset level
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handlePlayHint}
-                  >
-                    <Lightbulb className="size-3.5" />
-                    Hint
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={handlePlayReveal}
-                  >
-                    <Eye className="size-3.5" />
-                    Reveal
-                  </Button>
-                </div>
-              </div>
+              <PlayPanel
+                levelId={playLevelId}
+                completedLevels={completedLevels}
+                placedCount={currentPlayRects.length}
+                totalClues={currentLevel.clues.length}
+                coveredCells={currentPlayCovered}
+                playableArea={currentPlayableArea}
+                isSolved={isPlaySolved}
+                onSelectLevel={(level, idx) => {
+                  setPlayLevelId(level.id);
+                  setStatus({
+                    kind: "",
+                    text: `Loaded Level ${idx + 1} · ${level.name} (${level.meta}).`,
+                  });
+                }}
+                onUndo={() => {
+                  if (currentPlayRects.length === 0) return;
+                  setPlayRectsByLevel((prev) => ({
+                    ...prev,
+                    [playLevelId]: prev[playLevelId].slice(0, -1),
+                  }));
+                  setPlayMovesByLevel((prev) => ({
+                    ...prev,
+                    [playLevelId]: prev[playLevelId] + 1,
+                  }));
+                  setStatus({ kind: "", text: "" });
+                }}
+                onReset={() => {
+                  setPlayRectsByLevel((prev) => ({
+                    ...prev,
+                    [playLevelId]: [],
+                  }));
+                  setPlayMovesByLevel((prev) => ({ ...prev, [playLevelId]: 0 }));
+                  setStatus({ kind: "", text: `Reset ${currentLevel.name}.` });
+                }}
+                onHint={handlePlayHint}
+                onReveal={handlePlayReveal}
+              />
             )}
 
-            {/* Shared status line */}
             <p
               role="status"
               className={cn(
-                "min-h-[3.5em] text-sm leading-snug theme-surface",
+                "min-h-[3.5em] text-sm leading-snug transition-colors duration-350",
                 status.kind === "error" && "text-destructive",
                 status.kind === "success" && "font-semibold text-[var(--ok)]"
               )}
