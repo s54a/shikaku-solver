@@ -582,7 +582,7 @@ export function ShikakuApp() {
   const solverBlocked = rows * cols - solverPlayable;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-[1100px] flex-col justify-center px-5 py-4">
+    <main className="mx-auto flex min-h-screen max-w-[1120px] flex-col justify-center px-5 py-4">
       <header className="mb-1.5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 text-3xl font-extrabold leading-none tracking-tight sm:text-4xl">
           Shikaku solver
@@ -632,11 +632,11 @@ export function ShikakuApp() {
       </p>
 
       <form
-        className="grid items-start gap-6 lg:grid-cols-[auto_minmax(320px,380px)]"
+        className="grid items-start gap-6 lg:grid-cols-[auto_350px]"
         onSubmit={handleSolveSubmit}
         noValidate
       >
-        <div className="overflow-x-auto pb-1">
+        <div className="min-w-0 [--board-w:calc(100vw-56px)] lg:[--board-w:calc(min(100vw,1120px)-436px)]">
           <ShikakuBoard
             appMode={appMode}
             editMode={editMode}
