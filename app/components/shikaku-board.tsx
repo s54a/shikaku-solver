@@ -108,7 +108,6 @@ export function ShikakuBoard({
     endCol: 0,
   });
 
-  // Keep latest callbacks/state in refs for window pointer listeners
   const latestRef = React.useRef({
     onSetCellBlocked,
     onPlayCommitDrag,
@@ -228,27 +227,39 @@ export function ShikakuBoard({
   const isCoveredByPlay = (r: number, c: number) =>
     isPlay && playRects.some((rect) => containsCell(rect, r, c));
 
+  const gridTemplateClasses =
+    "grid grid-cols-[repeat(var(--cols),var(--cell))] grid-rows-[repeat(var(--rows),var(--cell))]";
+
   return (
     <div
       className={cn(
-        "board",
-        hasCutout && "board--cutout",
-        isBlockMode && "board--block-mode",
-        isPlay && "board--play-mode",
-        isBoardSolved && "board--solved"
+        "relative w-fit rounded-md border-4 transition-[background-color,border-color] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        hasCutout
+          ? "border-transparent bg-transparent"
+          : "border-foreground bg-[var(--board)]",
+        (isBlockMode || isPlay) && "select-none touch-none"
       )}
       style={
         {
+          "--cell": "clamp(24px, calc((100vw - 56px) / var(--cols)), 48px)",
           "--rows": rows,
           "--cols": cols,
         } as React.CSSProperties
       }
     >
-      <div className="board__regions" aria-hidden="true">
+      <div
+        className={cn("absolute inset-0", gridTemplateClasses)}
+        aria-hidden="true"
+      >
         {displayedRects.map((rect, idx) => (
           <div
             key={`${rect.top}-${rect.left}-${rect.height}-${rect.width}-${idx}`}
-            className={cn("region", isPlay && "region--play")}
+            className={cn(
+              "bg-[var(--fill)] shadow-[inset_0_0_0_3px_var(--region-border)] transition-shadow duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              isPlay
+                ? "animate-[stamp_200ms_cubic-bezier(0.2,0.9,0.3,1.15)_backwards]"
+                : "animate-[stamp_360ms_cubic-bezier(0.2,0.9,0.3,1.2)_backwards] [animation-delay:calc(var(--i)*45ms)]"
+            )}
             style={
               {
                 gridArea: `${rect.top + 1} / ${rect.left + 1} / span ${rect.height} / span ${rect.width}`,
@@ -262,16 +273,16 @@ export function ShikakuBoard({
         {previewRect && previewEval && (
           <div
             className={cn(
-              "play-preview",
+              "relative z-10 flex items-start justify-end p-1 pointer-events-none",
               previewEval.valid
-                ? "play-preview--valid"
-                : "play-preview--invalid"
+                ? "bg-[rgba(11,122,90,0.25)] shadow-[inset_0_0_0_3px_var(--ok)]"
+                : "bg-[rgba(196,43,82,0.22)] shadow-[inset_0_0_0_3px_var(--destructive)]"
             )}
             style={{
               gridArea: `${previewRect.top + 1} / ${previewRect.left + 1} / span ${previewRect.height} / span ${previewRect.width}`,
             }}
           >
-            <span className="play-preview__badge">
+            <span className="rounded bg-foreground px-1.5 py-0.5 text-[0.72rem] font-extrabold leading-tight text-background tabular-nums whitespace-nowrap">
               {previewRect.height}×{previewRect.width} = {previewEval.area}
             </span>
           </div>
@@ -280,7 +291,7 @@ export function ShikakuBoard({
 
       <div
         ref={cellsRef}
-        className="board__cells"
+        className={cn("relative", gridTemplateClasses)}
         onContextMenu={(event) => {
           if ((event.target as HTMLElement).closest(".cell")) {
             event.preventDefault();
@@ -306,13 +317,46 @@ export function ShikakuBoard({
               <input
                 key={`${row}-${col}`}
                 className={cn(
-                  "cell",
-                  isBlocked && "cell--blocked",
-                  isCovered && "cell--covered",
-                  !isBlocked && isEdge(row - 1, col) && "cell--edge-top",
-                  !isBlocked && isEdge(row, col + 1) && "cell--edge-right",
-                  !isBlocked && isEdge(row + 1, col) && "cell--edge-bottom",
-                  !isBlocked && isEdge(row, col - 1) && "cell--edge-left",
+                  "cell w-[var(--cell)] h-[var(--cell)] p-0 rounded-none border border-[var(--line)] bg-transparent text-foreground font-extrabold text-[calc(var(--cell)*0.46)] leading-none text-center transition-[background-color,color,border-color,box-shadow] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none",
+                  isPlay || isBlockMode || isBlocked
+                    ? "focus:bg-transparent focus:shadow-none"
+                    : "focus:bg-[var(--cell-focus-bg)] focus:shadow-[inset_0_0_0_3px_var(--ring)]",
+                  hasCutout &&
+                    !isBlocked &&
+                    !isBoardSolved &&
+                    !isCovered &&
+                    "bg-[var(--board)]",
+                  isPlay && !isBlocked && !isCovered && "cursor-crosshair",
+                  isBlockMode && "cursor-crosshair",
+                  isBlocked &&
+                    !isBlockMode &&
+                    "border-transparent bg-transparent text-transparent cursor-pointer",
+                  isBlocked &&
+                    isBlockMode &&
+                    "border-[var(--line)] text-transparent [background:repeating-linear-gradient(-45deg,transparent,transparent_5px,var(--line)_5px,var(--line)_6px)]",
+                  hasCutout &&
+                    !isBoardSolved &&
+                    !isBlocked &&
+                    isEdge(row - 1, col) &&
+                    "border-t-[3px] border-t-foreground",
+                  hasCutout &&
+                    !isBoardSolved &&
+                    !isBlocked &&
+                    isEdge(row, col + 1) &&
+                    "border-r-[3px] border-r-foreground",
+                  hasCutout &&
+                    !isBoardSolved &&
+                    !isBlocked &&
+                    isEdge(row + 1, col) &&
+                    "border-b-[3px] border-b-foreground",
+                  hasCutout &&
+                    !isBoardSolved &&
+                    !isBlocked &&
+                    isEdge(row, col - 1) &&
+                    "border-l-[3px] border-l-foreground",
+                  isCovered && "cursor-pointer text-[var(--region-text)]",
+                  isBoardSolved &&
+                    "border-transparent text-[var(--region-text)]",
                   isLowConf &&
                     "ring-2 ring-inset ring-amber-500/80 bg-amber-500/15"
                 )}
