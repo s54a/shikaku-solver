@@ -3,12 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/copy-tesseract-assets.mjs && react-router dev",
-    "build": "node scripts/copy-tesseract-assets.mjs && react-router build",
+    "dev": "bun run sync:tesseract && react-router dev",
+    "build": "bun run sync:tesseract && react-router build",
     "typecheck": "react-router typegen && tsc",
-    "sync:tesseract": "node scripts/copy-tesseract-assets.mjs",
-    "postinstall": "node scripts/copy-tesseract-assets.mjs"
+    "sync:tesseract": "bun scripts/copy-tesseract-assets.mjs",
+    "postinstall": "bun scripts/copy-tesseract-assets.mjs",
+    "deploy": "bun run build && wrangler pages deploy build/client --project-name shikaku-solver --branch main"
   },
+  "trustedDependencies": [
+    "esbuild"
+  ],
   "dependencies": {
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
