@@ -1,0 +1,425 @@
+import * as React from "react";
+import {
+  BLOCKED,
+  containsCell,
+  forEachCell,
+  makeBoundsRect,
+  pickColors,
+  rectsOverlap,
+  type Rect,
+} from "@/lib/shikaku";
+import { cn } from "@/lib/utils";
+
+const ARROW_MOVES: Record<string, [number, number]> = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
+
+export interface PlayRectEvaluation {
+  hitsBlocked: boolean;
+  overlaps: boolean;
+  clues: { row: number; col: number; value: number }[];
+  area: number;
+  valid: boolean;
+}
+
+export function evaluatePlayRect(
+  rect: Rect,
+  boardValues: number[][],
+  existingRects: Rect[]
+): PlayRectEvaluation {
+  let hitsBlocked = false;
+  const clues: { row: number; col: number; value: number }[] = [];
+
+  forEachCell(rect, (row, col) => {
+    const val = boardValues[row][col];
+    if (val === BLOCKED) hitsBlocked = true;
+    else if (val > 0) clues.push({ row, col, value: val });
+  });
+
+  const overlaps = existingRects.some((r) => rectsOverlap(rect, r));
+  const area = rect.height * rect.width;
+  const valid =
+    !hitsBlocked && !overlaps && clues.length === 1 && clues[0].value === area;
+
+  return { hitsBlocked, overlaps, clues, area, valid };
+}
+
+interface ShikakuBoardProps {
+  appMode: "solver" | "play";
+  editMode: "clues" | "block";
+  rows: number;
+  cols: number;
+  values: number[][];
+  solvedRects: Rect[] | null;
+  playRects: Rect[];
+  isPlaySolved: boolean;
+  lowConfidenceSet?: Set<string>;
+  onCellChange: (row: number, col: number, value: number) => void;
+  onSetCellBlocked: (row: number, col: number, shouldBlock: boolean) => void;
+  onPlayCommitDrag: (
+    startRow: number,
+    startCol: number,
+    endRow: number,
+    endCol: number
+  ) => void;
+  onPlayRemoveAt: (row: number, col: number) => void;
+}
+
+export function ShikakuBoard({
+  appMode,
+  editMode,
+  rows,
+  cols,
+  values,
+  solvedRects,
+  playRects,
+  isPlaySolved,
+  lowConfidenceSet,
+  onCellChange,
+  onSetCellBlocked,
+  onPlayCommitDrag,
+  onPlayRemoveAt,
+}: ShikakuBoardProps) {
+  const cellsRef = React.useRef<HTMLDivElement>(null);
+  const [previewRect, setPreviewRect] = React.useState<Rect | null>(null);
+
+  const dragBlockRef = React.useRef<{
+    active: boolean;
+    pointerId: number | null;
+    block: boolean;
+  }>({ active: false, pointerId: null, block: true });
+
+  const playDragRef = React.useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startRow: number;
+    startCol: number;
+    endRow: number;
+    endCol: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startRow: 0,
+    startCol: 0,
+    endRow: 0,
+    endCol: 0,
+  });
+
+  // Keep latest callbacks/state in refs for window pointer listeners
+  const latestRef = React.useRef({
+    onSetCellBlocked,
+    onPlayCommitDrag,
+  });
+  latestRef.current = { onSetCellBlocked, onPlayCommitDrag };
+
+  React.useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      if (
+        playDragRef.current.active &&
+        event.pointerId === playDragRef.current.pointerId
+      ) {
+        const el = document.elementFromPoint(event.clientX, event.clientY);
+        const cell = el?.closest?.(".cell") as HTMLElement | null;
+        if (!cell || !cellsRef.current?.contains(cell)) return;
+        const r = Number(cell.dataset.row);
+        const c = Number(cell.dataset.col);
+        if (
+          r !== playDragRef.current.endRow ||
+          c !== playDragRef.current.endCol
+        ) {
+          playDragRef.current.endRow = r;
+          playDragRef.current.endCol = c;
+          setPreviewRect(
+            makeBoundsRect(
+              playDragRef.current.startRow,
+              playDragRef.current.startCol,
+              r,
+              c
+            )
+          );
+        }
+        return;
+      }
+
+      if (
+        dragBlockRef.current.active &&
+        event.pointerId === dragBlockRef.current.pointerId
+      ) {
+        const el = document.elementFromPoint(event.clientX, event.clientY);
+        const cell = el?.closest?.(".cell") as HTMLElement | null;
+        if (!cell || !cellsRef.current?.contains(cell)) return;
+        const r = Number(cell.dataset.row);
+        const c = Number(cell.dataset.col);
+        latestRef.current.onSetCellBlocked(r, c, dragBlockRef.current.block);
+      }
+    };
+
+    const handlePointerUp = (event: PointerEvent) => {
+      if (
+        playDragRef.current.active &&
+        event.pointerId === playDragRef.current.pointerId
+      ) {
+        const { startRow, startCol, endRow, endCol } = playDragRef.current;
+        playDragRef.current.active = false;
+        playDragRef.current.pointerId = null;
+        setPreviewRect(null);
+        latestRef.current.onPlayCommitDrag(startRow, startCol, endRow, endCol);
+        return;
+      }
+
+      if (
+        dragBlockRef.current.active &&
+        event.pointerId === dragBlockRef.current.pointerId
+      ) {
+        dragBlockRef.current.active = false;
+        dragBlockRef.current.pointerId = null;
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, []);
+
+  const focusNextPlayableCell = (
+    startRow: number,
+    startCol: number,
+    stepRow = 0,
+    stepCol = 1
+  ) => {
+    let r = startRow + stepRow;
+    let c = startCol + stepCol;
+    while (r >= 0 && r < rows && c >= 0 && c < cols) {
+      if (values[r]?.[c] !== BLOCKED) {
+        const target = cellsRef.current?.children[
+          r * cols + c
+        ] as HTMLInputElement | null;
+        target?.focus();
+        return;
+      }
+      r += stepRow;
+      c += stepCol;
+    }
+  };
+
+  const isPlay = appMode === "play";
+  const isBlockMode = !isPlay && editMode === "block";
+  const hasCutout = values.some((row) => row.some((val) => val === BLOCKED));
+  const isBoardSolved = isPlay ? isPlaySolved : Boolean(solvedRects);
+
+  const displayedRects = isPlay ? playRects : solvedRects ?? [];
+  const regionColors = pickColors(displayedRects);
+  const previewEval =
+    isPlay && previewRect
+      ? evaluatePlayRect(previewRect, values, playRects)
+      : null;
+
+  const isEdge = (r: number, c: number) =>
+    r < 0 || c < 0 || r >= rows || c >= cols || values[r]?.[c] === BLOCKED;
+
+  const isCoveredByPlay = (r: number, c: number) =>
+    isPlay && playRects.some((rect) => containsCell(rect, r, c));
+
+  return (
+    <div
+      className={cn(
+        "board",
+        hasCutout && "board--cutout",
+        isBlockMode && "board--block-mode",
+        isPlay && "board--play-mode",
+        isBoardSolved && "board--solved"
+      )}
+      style={
+        {
+          "--rows": rows,
+          "--cols": cols,
+        } as React.CSSProperties
+      }
+    >
+      <div className="board__regions" aria-hidden="true">
+        {displayedRects.map((rect, idx) => (
+          <div
+            key={`${rect.top}-${rect.left}-${rect.height}-${rect.width}-${idx}`}
+            className={cn("region", isPlay && "region--play")}
+            style={
+              {
+                gridArea: `${rect.top + 1} / ${rect.left + 1} / span ${rect.height} / span ${rect.width}`,
+                "--fill": regionColors[idx],
+                "--i": idx,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+
+        {previewRect && previewEval && (
+          <div
+            className={cn(
+              "play-preview",
+              previewEval.valid
+                ? "play-preview--valid"
+                : "play-preview--invalid"
+            )}
+            style={{
+              gridArea: `${previewRect.top + 1} / ${previewRect.left + 1} / span ${previewRect.height} / span ${previewRect.width}`,
+            }}
+          >
+            <span className="play-preview__badge">
+              {previewRect.height}×{previewRect.width} = {previewEval.area}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div
+        ref={cellsRef}
+        className="board__cells"
+        onContextMenu={(event) => {
+          if ((event.target as HTMLElement).closest(".cell")) {
+            event.preventDefault();
+          }
+        }}
+        onAuxClick={(event) => {
+          if (
+            event.button === 1 &&
+            (event.target as HTMLElement).closest(".cell")
+          ) {
+            event.preventDefault();
+          }
+        }}
+      >
+        {values.map((rowValues, row) =>
+          rowValues.map((val, col) => {
+            const isBlocked = val === BLOCKED;
+            const isCovered = isCoveredByPlay(row, col);
+            const isLowConf =
+              !isPlay && lowConfidenceSet?.has(`${row},${col}`);
+
+            return (
+              <input
+                key={`${row}-${col}`}
+                className={cn(
+                  "cell",
+                  isBlocked && "cell--blocked",
+                  isCovered && "cell--covered",
+                  !isBlocked && isEdge(row - 1, col) && "cell--edge-top",
+                  !isBlocked && isEdge(row, col + 1) && "cell--edge-right",
+                  !isBlocked && isEdge(row + 1, col) && "cell--edge-bottom",
+                  !isBlocked && isEdge(row, col - 1) && "cell--edge-left",
+                  isLowConf &&
+                    "ring-2 ring-inset ring-amber-500/80 bg-amber-500/15"
+                )}
+                type="text"
+                inputMode="numeric"
+                maxLength={3}
+                autoComplete="off"
+                data-row={row}
+                data-col={col}
+                readOnly={isPlay || isBlockMode || isBlocked}
+                tabIndex={isPlay || (!isBlockMode && isBlocked) ? -1 : 0}
+                value={isBlocked ? "" : val > 0 ? String(val) : ""}
+                aria-label={`Row ${row + 1}, column ${col + 1}${isBlocked ? " (blocked)" : ""}`}
+                onFocus={(event) => {
+                  if (!event.currentTarget.readOnly) {
+                    event.currentTarget.select();
+                  }
+                }}
+                onPointerDown={(event) => {
+                  if (isPlay) {
+                    if (isBlocked) return;
+                    if (event.button === 2) {
+                      event.preventDefault();
+                      onPlayRemoveAt(row, col);
+                      return;
+                    }
+                    if (event.button !== 0 && event.pointerType === "mouse") {
+                      return;
+                    }
+                    event.preventDefault();
+                    playDragRef.current = {
+                      active: true,
+                      pointerId: event.pointerId,
+                      startRow: row,
+                      startCol: col,
+                      endRow: row,
+                      endCol: col,
+                    };
+                    setPreviewRect(makeBoundsRect(row, col, row, col));
+                    return;
+                  }
+
+                  const isBlockGesture = isBlockMode
+                    ? event.button === 0 || event.pointerType !== "mouse"
+                    : event.shiftKey ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.button === 1 ||
+                      event.button === 2;
+
+                  if (!isBlockGesture) return;
+                  event.preventDefault();
+                  const shouldBlock = !isBlocked;
+                  dragBlockRef.current = {
+                    active: true,
+                    pointerId: event.pointerId,
+                    block: shouldBlock,
+                  };
+                  onSetCellBlocked(row, col, shouldBlock);
+                }}
+                onChange={(event) => {
+                  if (isPlay || isBlockMode || isBlocked) return;
+                  const raw = event.currentTarget.value;
+                  if (/[#xX-]/.test(raw)) {
+                    onSetCellBlocked(row, col, true);
+                    focusNextPlayableCell(row, col, 0, 1);
+                    return;
+                  }
+                  const digits = raw.replace(/\D/g, "").replace(/^0+/, "");
+                  onCellChange(row, col, Number(digits) || 0);
+                }}
+                onKeyDown={(event) => {
+                  if (isPlay) return;
+                  if (
+                    editMode === "clues" &&
+                    (event.key === "#" ||
+                      event.key === "x" ||
+                      event.key === "X" ||
+                      event.key === "-")
+                  ) {
+                    event.preventDefault();
+                    onSetCellBlocked(row, col, !isBlocked);
+                    if (!isBlocked) focusNextPlayableCell(row, col, 0, 1);
+                    return;
+                  }
+
+                  const move = ARROW_MOVES[event.key];
+                  if (!move) return;
+                  event.preventDefault();
+
+                  if (isBlockMode) {
+                    const nr = row + move[0];
+                    const nc = col + move[1];
+                    if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) return;
+                    const target = cellsRef.current?.children[
+                      nr * cols + nc
+                    ] as HTMLInputElement | null;
+                    target?.focus();
+                  } else {
+                    focusNextPlayableCell(row, col, move[0], move[1]);
+                  }
+                }}
+              />
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
