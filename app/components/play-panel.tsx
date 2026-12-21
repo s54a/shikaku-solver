@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  Check,
   Clock,
   Eye,
   Infinity as InfinityIcon,
@@ -13,18 +12,16 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { EndlessDifficulty, GeneratedLevel } from "@/lib/puzzle-generator";
-import { PLAY_LEVELS, type CuratedLevelId, type PlayLevel } from "@/lib/shikaku";
 import { formatDuration, type SolveLogEntry } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 
-export type PlaySubMode = "levels" | "infinite" | "log";
+export type PlaySubMode = "play" | "log";
 
 interface PlayPanelProps {
   playSubMode: PlaySubMode;
-  levelId: CuratedLevelId;
-  endlessDifficulty: EndlessDifficulty;
-  endlessLevel: GeneratedLevel | null;
-  completedLevels: Record<string, boolean>;
+  difficulty: EndlessDifficulty;
+  currentLevel: GeneratedLevel | null;
+  solvedCounts: Record<EndlessDifficulty, number>;
   solveLog: SolveLogEntry[];
   placedCount: number;
   totalClues: number;
@@ -33,12 +30,9 @@ interface PlayPanelProps {
   elapsedSeconds: number;
   moves: number;
   isSolved: boolean;
-  canGoNext: boolean;
   onChangeSubMode: (tab: PlaySubMode) => void;
-  onSelectLevel: (level: PlayLevel, index: number) => void;
-  onChangeEndlessDifficulty: (diff: EndlessDifficulty) => void;
-  onGenerateNewEndless: () => void;
-  onNextLevel: () => void;
+  onSelectDifficulty: (diff: EndlessDifficulty) => void;
+  onNextPuzzle: () => void;
   onUndo: () => void;
   onReset: () => void;
   onHint: () => void;
@@ -46,19 +40,18 @@ interface PlayPanelProps {
   onClearLog: () => void;
 }
 
-const ENDLESS_DIFFICULTIES: { id: EndlessDifficulty; label: string }[] = [
-  { id: "easy", label: "Easy" },
-  { id: "medium", label: "Medium" },
-  { id: "hard", label: "Hard" },
-  { id: "very-hard", label: "Very Hard" },
+const DIFFICULTIES: { id: EndlessDifficulty; label: string; hint: string }[] = [
+  { id: "easy", label: "Easy", hint: "5×7 – 6×7" },
+  { id: "medium", label: "Medium", hint: "8×9 – 9×9" },
+  { id: "hard", label: "Hard", hint: "10×11 – 12×10" },
+  { id: "very-hard", label: "Very Hard", hint: "11×14 – 12×15" },
 ];
 
 export function PlayPanel({
   playSubMode,
-  levelId,
-  endlessDifficulty,
-  endlessLevel,
-  completedLevels,
+  difficulty,
+  currentLevel,
+  solvedCounts,
   solveLog,
   placedCount,
   totalClues,
@@ -67,12 +60,9 @@ export function PlayPanel({
   elapsedSeconds,
   moves,
   isSolved,
-  canGoNext,
   onChangeSubMode,
-  onSelectLevel,
-  onChangeEndlessDifficulty,
-  onGenerateNewEndless,
-  onNextLevel,
+  onSelectDifficulty,
+  onNextPuzzle,
   onUndo,
   onReset,
   onHint,
@@ -81,9 +71,8 @@ export function PlayPanel({
 }: PlayPanelProps) {
   return (
     <div className="flex flex-col gap-3.5">
-      {/* Play sub-tabs */}
       <div
-        className="grid grid-cols-3 gap-1.5"
+        className="grid grid-cols-2 gap-1.5"
         role="tablist"
         aria-label="Play sections"
       >
@@ -91,22 +80,12 @@ export function PlayPanel({
           type="button"
           size="sm"
           role="tab"
-          aria-selected={playSubMode === "levels"}
-          variant={playSubMode === "levels" ? "secondary" : "ghost"}
-          onClick={() => onChangeSubMode("levels")}
-        >
-          Levels (5)
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          role="tab"
-          aria-selected={playSubMode === "infinite"}
-          variant={playSubMode === "infinite" ? "secondary" : "ghost"}
-          onClick={() => onChangeSubMode("infinite")}
+          aria-selected={playSubMode === "play"}
+          variant={playSubMode === "play" ? "secondary" : "ghost"}
+          onClick={() => onChangeSubMode("play")}
         >
           <InfinityIcon className="size-3.5" />
-          Infinite
+          Infinite play
         </Button>
         <Button
           type="button"
@@ -119,81 +98,6 @@ export function PlayPanel({
           Log ({solveLog.length})
         </Button>
       </div>
-
-      {playSubMode === "levels" && (
-        <div
-          className="flex flex-col gap-1.5"
-          role="group"
-          aria-label="Choose level"
-        >
-          {(Object.values(PLAY_LEVELS) as PlayLevel[]).map((level, idx) => {
-            const isSelected = levelId === level.id;
-            const isDone = Boolean(completedLevels[level.id]);
-            return (
-              <Button
-                key={level.id}
-                type="button"
-                size="sm"
-                variant={isSelected ? "default" : "outline"}
-                className="h-8 w-full justify-between"
-                aria-pressed={isSelected}
-                onClick={() => onSelectLevel(level, idx)}
-              >
-                <span>
-                  L{idx + 1} · {level.name}
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs opacity-80 tabular-nums">
-                  {level.meta}
-                  {isDone && <Check className="size-3.5" />}
-                </span>
-              </Button>
-            );
-          })}
-        </div>
-      )}
-
-      {playSubMode === "infinite" && (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold">
-              {endlessLevel ? endlessLevel.name : "Generating..."}
-            </span>
-            {endlessLevel && (
-              <Badge variant="secondary">{endlessLevel.meta}</Badge>
-            )}
-          </div>
-
-          <div
-            className="grid grid-cols-2 gap-1.5"
-            role="group"
-            aria-label="Infinite difficulty"
-          >
-            {ENDLESS_DIFFICULTIES.map((diff) => (
-              <Button
-                key={diff.id}
-                type="button"
-                size="sm"
-                className="h-8"
-                variant={endlessDifficulty === diff.id ? "default" : "outline"}
-                aria-pressed={endlessDifficulty === diff.id}
-                onClick={() => onChangeEndlessDifficulty(diff.id)}
-              >
-                {diff.label}
-              </Button>
-            ))}
-          </div>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onGenerateNewEndless}
-          >
-            <Shuffle className="size-3.5" />
-            Generate new puzzle
-          </Button>
-        </div>
-      )}
 
       {playSubMode === "log" ? (
         <div className="flex flex-col gap-2">
@@ -219,7 +123,7 @@ export function PlayPanel({
               moves!
             </p>
           ) : (
-            <div className="flex max-h-[250px] flex-col gap-1.5 overflow-y-auto pr-1">
+            <div className="flex max-h-[260px] flex-col gap-1.5 overflow-y-auto pr-1">
               {solveLog.map((entry) => (
                 <div
                   key={entry.id}
@@ -248,6 +152,60 @@ export function PlayPanel({
         </div>
       ) : (
         <>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold" id="difficulty-label">
+              Pick difficulty
+            </span>
+            <div
+              className="grid grid-cols-2 gap-1.5"
+              role="group"
+              aria-labelledby="difficulty-label"
+            >
+              {DIFFICULTIES.map((d) => {
+                const isSelected = difficulty === d.id;
+                const count = solvedCounts[d.id] ?? 0;
+                return (
+                  <Button
+                    key={d.id}
+                    type="button"
+                    size="sm"
+                    variant={isSelected ? "default" : "outline"}
+                    className="h-auto flex-col items-start gap-0.5 px-2.5 py-1.5"
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectDifficulty(d.id)}
+                  >
+                    <span className="text-xs font-bold">{d.label}</span>
+                    <span className="text-[10px] opacity-80 tabular-nums">
+                      {count > 0 ? `${count} solved · ${d.hint}` : d.hint}
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-xs font-bold">
+                {currentLevel ? currentLevel.name : "Generating..."}
+              </span>
+              {currentLevel && (
+                <Badge variant="secondary">{currentLevel.meta}</Badge>
+              )}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              onClick={onNextPuzzle}
+              title="Generate a brand new puzzle"
+            >
+              <Shuffle className="size-3.5" />
+              New
+            </Button>
+          </div>
+
           {/* Live stats */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1.5 text-xs tabular-nums">
             <span
@@ -270,12 +228,12 @@ export function PlayPanel({
             </span>
           </div>
 
-          {isSolved && canGoNext && (
+          {isSolved && (
             <Button
               type="button"
               size="sm"
               variant="default"
-              onClick={onNextLevel}
+              onClick={onNextPuzzle}
             >
               Next level
               <ArrowRight className="size-3.5" />
