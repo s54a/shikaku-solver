@@ -54,7 +54,7 @@ function medianRgb(pixels: [number, number, number][]): [number, number, number]
 
 function findInset(profile: number[], fromEnd: boolean) {
   const n = profile.length;
-  const span = Math.min(36, Math.max(8, Math.floor(n / 12)));
+  const span = Math.min(96, Math.max(8, Math.floor(n / 16)));
   const start = fromEnd ? n - span : 2;
   const end = fromEnd ? n - 2 : span;
 
@@ -76,6 +76,133 @@ function findInset(profile: number[], fromEnd: boolean) {
 
   if (peaks.length === 0) return fromEnd ? n - 1 : 0;
   return fromEnd ? peaks[0] : peaks[peaks.length - 1];
+}
+
+function estimateFrameColor(
+  data: Uint8ClampedArray,
+  width: number,
+  box: { left: number; top: number; right: number; bottom: number },
+  innerLeft: number,
+  innerTop: number,
+  innerRight: number,
+  innerBottom: number,
+  bg: [number, number, number]
+): [number, number, number] | null {
+  const samples: [number, number, number][] = [];
+  const pushIfNonBg = (x: number, y: number) => {
+    const i = (y * width + x) * 4;
+    const rgb: [number, number, number] = [data[i], data[i + 1], data[i + 2]];
+    if (rgbDist(rgb, bg) > 25) samples.push(rgb);
+  };
+
+  const marginTop = innerTop - box.top;
+  const marginBottom = box.bottom - innerBottom;
+  const marginLeft = innerLeft - box.left;
+  const marginRight = box.right - innerRight;
+
+  if (marginTop >= 6) {
+    const y0 = box.top + Math.floor(marginTop * 0.35);
+    const y1 = box.top + Math.ceil(marginTop * 0.65);
+    const x0 = innerLeft + Math.floor((innerRight - innerLeft) * 0.2);
+    const x1 = innerLeft + Math.floor((innerRight - innerLeft) * 0.8);
+    const stepX = Math.max(4, Math.floor((x1 - x0) / 20));
+    for (let y = y0; y <= y1; y += 2) {
+      for (let x = x0; x <= x1; x += stepX) pushIfNonBg(x, y);
+    }
+  }
+  if (marginBottom >= 6) {
+    const y0 = innerBottom + Math.floor(marginBottom * 0.35);
+    const y1 = innerBottom + Math.ceil(marginBottom * 0.65);
+    const x0 = innerLeft + Math.floor((innerRight - innerLeft) * 0.2);
+    const x1 = innerLeft + Math.floor((innerRight - innerLeft) * 0.8);
+    const stepX = Math.max(4, Math.floor((x1 - x0) / 20));
+    for (let y = y0; y <= y1; y += 2) {
+      for (let x = x0; x <= x1; x += stepX) pushIfNonBg(x, y);
+    }
+  }
+  if (marginLeft >= 6) {
+    const x0 = box.left + Math.floor(marginLeft * 0.35);
+    const x1 = box.left + Math.ceil(marginLeft * 0.65);
+    const y0 = innerTop + Math.floor((innerBottom - innerTop) * 0.2);
+    const y1 = innerTop + Math.floor((innerBottom - innerTop) * 0.8);
+    const stepY = Math.max(4, Math.floor((y1 - y0) / 20));
+    for (let x = x0; x <= x1; x += 2) {
+      for (let y = y0; y <= y1; y += stepY) pushIfNonBg(x, y);
+    }
+  }
+  if (marginRight >= 6) {
+    const x0 = innerRight + Math.floor(marginRight * 0.35);
+    const x1 = innerRight + Math.ceil(marginRight * 0.65);
+    const y0 = innerTop + Math.floor((innerBottom - innerTop) * 0.2);
+    const y1 = innerTop + Math.floor((innerBottom - innerTop) * 0.8);
+    const stepY = Math.max(4, Math.floor((y1 - y0) / 20));
+    for (let x = x0; x <= x1; x += 2) {
+      for (let y = y0; y <= y1; y += stepY) pushIfNonBg(x, y);
+    }
+  }
+
+  return samples.length >= 20 ? medianRgb(samples) : null;
+}
+
+function hasFourCellBorders(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  bg: [number, number, number]
+) {
+  const mx0 = Math.round(x0 + (x1 - x0) * 0.25);
+  const mx1 = Math.round(x0 + (x1 - x0) * 0.75);
+  const my0 = Math.round(y0 + (y1 - y0) * 0.25);
+  const my1 = Math.round(y0 + (y1 - y0) * 0.75);
+
+  const hasHorizBorder = (cy: number) => {
+    let diffCount = 0;
+    let total = 0;
+    for (let dy = -5; dy <= 5; dy++) {
+      const y = Math.max(0, Math.min(height - 1, cy + dy));
+      let rowDiff = false;
+      for (let x = mx0; x <= mx1; x += 2) {
+        const i = (y * width + x) * 4;
+        if (rgbDist([data[i], data[i + 1], data[i + 2]], bg) > 20) {
+          rowDiff = true;
+          break;
+        }
+      }
+      total++;
+      if (rowDiff) diffCount++;
+    }
+    return total > 0 && diffCount >= 1;
+  };
+
+  const hasVertBorder = (cx: number) => {
+    let diffCount = 0;
+    let total = 0;
+    for (let dx = -5; dx <= 5; dx++) {
+      const x = Math.max(0, Math.min(width - 1, cx + dx));
+      let colDiff = false;
+      for (let y = my0; y <= my1; y += 2) {
+        const i = (y * width + x) * 4;
+        if (rgbDist([data[i], data[i + 1], data[i + 2]], bg) > 20) {
+          colDiff = true;
+          break;
+        }
+      }
+      total++;
+      if (colDiff) diffCount++;
+    }
+    return total > 0 && diffCount >= 1;
+  };
+
+  return (
+    hasHorizBorder(y0) &&
+    hasHorizBorder(y1) &&
+    hasVertBorder(x0) &&
+    hasVertBorder(x1)
+  );
 }
 
 function estimateOuterBg(
@@ -145,7 +272,7 @@ function findBoardBoundingBox(
     if (g.length > bestGroup.length) bestGroup = g;
   }
 
-  if (bestGroup.length < height * 0.18) {
+  if (bestGroup.length < Math.max(40, height * 0.12)) {
     return { left: 0, top: 0, right: width - 1, bottom: height - 1 };
   }
 
@@ -285,29 +412,45 @@ export function detectBoardFromImageData(
 
   const cellWidth = bw / bestCols;
   const cellHeight = bh / bestRows;
+  const frameColor = estimateFrameColor(
+    data,
+    width,
+    box,
+    innerLeft,
+    innerTop,
+    innerRight,
+    innerBottom,
+    bg
+  );
 
-  // Classify cells: text candidates vs empty vs blocked
+  // Classify cells: text candidates vs empty vs blocked (supports blank & colored/cutout boards)
   const cellStats: {
     pixels: [number, number, number][];
     med: [number, number, number];
     hasText: boolean;
+    fracBg: number;
+    fracFrame: number;
+    isCutout: boolean;
   }[][] = [];
-  const nonTextMeds: [number, number, number][] = [];
+  const nonBgNonTextMeds: [number, number, number][] = [];
 
   for (let row = 0; row < bestRows; row++) {
     const rowArr: {
       pixels: [number, number, number][];
       med: [number, number, number];
       hasText: boolean;
+      fracBg: number;
+      fracFrame: number;
+      isCutout: boolean;
     }[] = [];
     for (let col = 0; col < bestCols; col++) {
-      const cx0 = Math.round(innerLeft + col * cellWidth + cellWidth * 0.24);
+      const cx0 = Math.round(innerLeft + col * cellWidth + cellWidth * 0.22);
       const cx1 = Math.round(
-        innerLeft + (col + 1) * cellWidth - cellWidth * 0.24
+        innerLeft + (col + 1) * cellWidth - cellWidth * 0.22
       );
-      const cy0 = Math.round(innerTop + row * cellHeight + cellHeight * 0.24);
+      const cy0 = Math.round(innerTop + row * cellHeight + cellHeight * 0.22);
       const cy1 = Math.round(
-        innerTop + (row + 1) * cellHeight - cellHeight * 0.24
+        innerTop + (row + 1) * cellHeight - cellHeight * 0.22
       );
 
       const pixels: [number, number, number][] = [];
@@ -318,22 +461,86 @@ export function detectBoardFromImageData(
         }
       }
 
+      const wx0 = Math.round(innerLeft + col * cellWidth + cellWidth * 0.1);
+      const wx1 = Math.round(
+        innerLeft + (col + 1) * cellWidth - cellWidth * 0.1
+      );
+      const wy0 = Math.round(innerTop + row * cellHeight + cellHeight * 0.1);
+      const wy1 = Math.round(
+        innerTop + (row + 1) * cellHeight - cellHeight * 0.1
+      );
+      let bgCount = 0;
+      let frameCount = 0;
+      let wideTotal = 0;
+      for (let y = wy0; y < wy1; y++) {
+        for (let x = wx0; x < wx1; x++) {
+          const i = (y * width + x) * 4;
+          const rgb: [number, number, number] = [
+            data[i],
+            data[i + 1],
+            data[i + 2],
+          ];
+          if (rgbDist(rgb, bg) < 22) bgCount++;
+          if (frameColor && rgbDist(rgb, frameColor) < 45) frameCount++;
+          wideTotal++;
+        }
+      }
+
+      const fracBg = wideTotal > 0 ? bgCount / wideTotal : 0;
+      const fracFrame = wideTotal > 0 ? frameCount / wideTotal : 0;
+      const isFrameCutout =
+        frameColor !== null && fracBg >= 0.18 && fracBg + fracFrame >= 0.62;
+      const isBgCutout =
+        fracBg >= 0.55 &&
+        (frameColor !== null ||
+          !hasFourCellBorders(
+            data,
+            width,
+            height,
+            Math.round(innerLeft + col * cellWidth),
+            Math.round(innerTop + row * cellHeight),
+            Math.round(innerLeft + (col + 1) * cellWidth),
+            Math.round(innerTop + (row + 1) * cellHeight),
+            bg
+          ));
+      const isCutout = isFrameCutout || isBgCutout;
+
       const med = medianRgb(pixels);
       const medLum = lum(med[0], med[1], med[2]);
       let fgCount = 0;
       for (const p of pixels) {
-        if (Math.abs(lum(p[0], p[1], p[2]) - medLum) > 95) fgCount++;
+        if (Math.abs(lum(p[0], p[1], p[2]) - medLum) > 55) fgCount++;
       }
-      const hasText = pixels.length > 0 && fgCount / pixels.length >= 0.03;
-      if (!hasText) nonTextMeds.push(med);
-      rowArr.push({ pixels, med, hasText });
+      const hasText =
+        !isFrameCutout && pixels.length > 0 && fgCount / pixels.length >= 0.03;
+
+      if (!hasText && !isFrameCutout && fracBg < 0.5) {
+        nonBgNonTextMeds.push(med);
+      }
+
+      rowArr.push({
+        pixels,
+        med,
+        hasText,
+        fracBg,
+        fracFrame,
+        isCutout,
+      });
     }
     cellStats.push(rowArr);
   }
 
-  const tileBg =
-    nonTextMeds.length > 0 ? medianRgb(nonTextMeds) : ([255, 255, 255] as [number, number, number]);
-  const hasDistinctOuterBg = rgbDist(tileBg, bg) > 20;
+  const hasDistinctOuterBg = nonBgNonTextMeds.length > 0;
+  const tileBg = hasDistinctOuterBg
+    ? medianRgb(nonBgNonTextMeds)
+    : ([255, 255, 255] as [number, number, number]);
+  const uniformTileCount = nonBgNonTextMeds.filter(
+    (m) => rgbDist(m, tileBg) <= 28
+  ).length;
+  const hasUniformBlankTiles =
+    hasDistinctOuterBg &&
+    rgbDist(tileBg, bg) > 25 &&
+    uniformTileCount / nonBgNonTextMeds.length >= 0.75;
 
   const blocked = makeGrid(bestRows, bestCols, false);
   const clueCells: DetectedCellBox[] = [];
@@ -341,18 +548,24 @@ export function detectBoardFromImageData(
   for (let row = 0; row < bestRows; row++) {
     for (let col = 0; col < bestCols; col++) {
       const stat = cellStats[row][col];
-      if (stat.hasText) {
+      if (hasDistinctOuterBg && stat.isCutout) {
+        blocked[row][col] = true;
+      } else if (stat.hasText) {
         clueCells.push({
           row,
           col,
-          x0: Math.round(innerLeft + col * cellWidth + cellWidth * 0.16),
-          y0: Math.round(innerTop + row * cellHeight + cellHeight * 0.16),
-          x1: Math.round(innerLeft + (col + 1) * cellWidth - cellWidth * 0.16),
+          x0: Math.round(innerLeft + col * cellWidth + cellWidth * 0.12),
+          y0: Math.round(innerTop + row * cellHeight + cellHeight * 0.12),
+          x1: Math.round(innerLeft + (col + 1) * cellWidth - cellWidth * 0.12),
           y1: Math.round(
-            innerTop + (row + 1) * cellHeight - cellHeight * 0.16
+            innerTop + (row + 1) * cellHeight - cellHeight * 0.12
           ),
         });
-      } else if (hasDistinctOuterBg && stat.pixels.length > 0) {
+      } else if (
+        hasDistinctOuterBg &&
+        hasUniformBlankTiles &&
+        stat.pixels.length > 0
+      ) {
         let nonTileCount = 0;
         for (const p of stat.pixels) {
           if (rgbDist(p, tileBg) > 25) nonTileCount++;
