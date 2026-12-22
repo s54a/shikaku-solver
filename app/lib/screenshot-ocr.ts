@@ -2,8 +2,10 @@ import {
   BLOCKED,
   MAX_SIZE,
   MIN_SIZE,
+  MYSTERY,
   collectBlocked,
   collectClues,
+  collectMysteries,
   makeGrid,
   type PuzzleData,
 } from "./shikaku";
@@ -786,7 +788,12 @@ export async function extractPuzzleFromImage(
     const recognized = recognizeClueDigits(norm, w, h);
     const num = recognized.value;
 
-    if (num !== null && Number.isInteger(num) && num >= 1 && num <= maxClue) {
+    if (num === MYSTERY) {
+      values[cell.row][cell.col] = MYSTERY;
+      if (recognized.confidence < 72) {
+        lowConfidenceMap.set(`${cell.row},${cell.col}`, cell);
+      }
+    } else if (num !== null && Number.isInteger(num) && num >= 1 && num <= maxClue) {
       values[cell.row][cell.col] = num;
       if (recognized.confidence < 72) {
         lowConfidenceMap.set(`${cell.row},${cell.col}`, cell);
@@ -796,15 +803,18 @@ export async function extractPuzzleFromImage(
     }
   }
 
-  // Optional WASM secondary check only for ambiguous cells when WebAssembly is available.
-  // Never blocks or errors on mobile browsers where WASM is disabled or unreliable.
-  if (lowConfidenceMap.size > 0 && typeof WebAssembly !== "undefined") {
+  // Optional WASM secondary check only for ambiguous numeric cells when WebAssembly is available.
+  // Never blocks or errors on mobile browsers where WASM is disabled or unreliable, and skips '?' clues.
+  const numericRefineEntries = Array.from(lowConfidenceMap.entries()).filter(
+    ([, cell]) => values[cell.row][cell.col] !== MYSTERY
+  );
+  if (numericRefineEntries.length > 0 && typeof WebAssembly !== "undefined") {
     try {
       onProgress?.(
-        `Refining ${lowConfidenceMap.size} low-confidence clue${lowConfidenceMap.size === 1 ? "" : "s"}...`
+        `Refining ${numericRefineEntries.length} low-confidence clue${numericRefineEntries.length === 1 ? "" : "s"}...`
       );
       const worker = await getOcrWorkerWithTimeout();
-      for (const [key, cell] of Array.from(lowConfidenceMap.entries())) {
+      for (const [key, cell] of numericRefineEntries) {
         const digitCanvas = buildNormalizedDigitCanvas(canvas, cell);
         const result = await worker.recognize(digitCanvas);
         const digits = result.data.text.replace(/\D/g, "");
@@ -830,6 +840,7 @@ export async function extractPuzzleFromImage(
     cols: layout.cols,
     values,
     clueCount: collectClues(values).length,
+    mysteryCount: collectMysteries(values).length,
     blockedCount: collectBlocked(values).length,
     savedAt: null,
     lowConfidenceCells,
