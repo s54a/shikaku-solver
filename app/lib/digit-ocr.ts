@@ -1,3 +1,5 @@
+import { MYSTERY } from "./shikaku";
+
 export interface DigitRecognitionResult {
   text: string;
   value: number | null;
@@ -68,6 +70,11 @@ const BAKED_DIGIT_TEMPLATES: [number, number, string][] = [
   [7, 0.684, "bfffffffffffffffbfffffffffffffffbfffffffffffffffbfffb999999bffffbfff40000019fffabfff4000003dffe5bfff4000008fffc16888200002cfff700000000005effd30000000001afff910000000003dffe400000000018fffa10000000002cfff600000000007effc20000000001bfff800000000004effd400000000009fff910000000003dffe500000000007fffc10000000002cfff700000000006effd30000000001bfff900000000004effe500000000008fffb10000000"],
   [8, 0.65, "0000479aa85200000039efffffec610003cfffffffffe8101affffcbbefffe404effe72114bfffa07fff9100004dffc27fff6000001dffd26fff7000002dffc13dffc300018eff8008fffb6458effc30017cfffeeffea3000039effffffc510004ceffffffffd8103cffeb6448dfff80afff8100004dffe4effd30000007fff7fffb10000005fff9fffc10000005fff9effe40000019fff8afffc521139effe43dfffecbbdffff8006effffffffffb20004aefffffed7200000147aaa9620000"],
   [9, 0.641, "0000369aa97300000029dffffffd930003bffffffffffc402bffffdccdffffb27fffe831127efff8cfff91000018fffdfffd40000002dffffffd20000000cffffffd20000001cffffffe50000003dfffcfffb200002afffd6efffb5335aefff91afffffeefffffd403afffffffffffa10027ceffeefffd40000024556dfff810000000008fffd30000000004dfff70000000001afffb20000000006effe60000000003dfffa10000000008fffe40000000004dfff91000000001afffd3000000"],
+  [-1, 0.632, "1369bdefedb730007dffffffffffd820affffffffffffe91afffffffffffffe5afeca777befffffa9b6210002afffffc2100000006effffc0000000008effffa000000004dffffe600000005dfffffa10000016dfffffb30000017effffea20000005effffe920000001bfffff9100000002dffffe3000000002acccca1000000000000000000000000000000000000000029aaaa91000000003effffd2000000003effffd2000000003effffd2000000003effffd2000000003effffd200000"],
+  [-1, 0.513, "257aceefedb83000deffffffffffd820ffeda8778befffb2d9521000126dfff8200000000007effd000000000004effe000000000007effc00000000004dffe60000000015cffe91000000018effd71000000029effc50000000029effb40000000018fffa20000000002bffd300000000003effc00000000003effb00000000003effb00000000003bcc900000000000000000000000000000000000000000003aaa8000000000004fffc100000000004fffc100000000004fffc1000000"],
+  [-1, 0.667, "00026bdfeda51000005bfffffffea30004dffffffffffc301bffffffffffffa15efffe9559efffe68fffe710017efffaafffb100001bfffdaddd70000019fffe122210000019fffd00000000003dfffb0000000003bfffe6000000003bffffa100000005cfffe9200000002cfffd71000000007fffc50000000001cffe500000000002dffd20000000000156651000000000001111100000000004cddd600000000005efff700000000005efff700000000005efff700000000005efff700000"],
+  [-1, 0.59, "00038cefedb72000017dffffffffc51018efeb877adffe604dfe7200014bffc39ff910000003dff6cfe600000001aff9efd400000001aff9555100000002cff7000000000006ffe400000000005dff810000000016dffa20000000017dfea20000000018efe710000000005efe710000000001bffa100000000003dfe5000000000003dfe4000000000003abb3000000000000000000000000000000000000000000012221000000000003ced3000000000003dfe3000000000003dfe3000000"],
+  [-1, 0.526, "fffffffeca730000fffffffffffd8200fffffffffffffb309999999aceffffb30000000027dffff800000000018ffffc00000000005efffe00000000006efffe0000000002affffc000111125bfffff7002acccdefffffb2003dffffffffeb30003dfffffffd8200002cfffd97520000002cfff910000000002ceee9100000000014555300000000000000000000000000000000000000000014665300000000018efffd5000000004cfffffa000000003bfffff90000000004befea20000000"],
 ];
 
 function resizeBilinear(
@@ -193,16 +200,17 @@ function renderBrowserCanvasTemplates(): DigitTemplate[] {
     "700 48px ui-rounded, sans-serif",
   ];
 
+  const symbols = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1];
   const out: DigitTemplate[] = [];
   for (const font of fontSpecs) {
-    for (let digit = 0; digit <= 9; digit++) {
+    for (const digit of symbols) {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, 96, 96);
       ctx.fillStyle = "#000000";
       ctx.font = font;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(digit), 48, 48);
+      ctx.fillText(digit === -1 ? "?" : String(digit), 48, 48);
 
       const img = ctx.getImageData(0, 0, 96, 96);
       let minX = 96;
@@ -382,8 +390,8 @@ function filterNoiseComponents(
 
   for (const c of comps) {
     const keep =
-      c.area >= Math.max(4, maxArea * 0.12) ||
-      c.height >= maxHeight * 0.6;
+      c.area >= Math.max(3, maxArea * 0.04) ||
+      c.height >= maxHeight * 0.55;
     if (keep) {
       for (const idx of c.pixels) mask[idx] = 1;
     }
@@ -495,6 +503,7 @@ export function recognizeClueDigits(
   }
 
   const templates = getTemplates();
+  const allowMystery = crops.length === 1;
   let text = "";
   let minConfidence = 100;
 
@@ -512,8 +521,11 @@ export function recognizeClueDigits(
     const aspectRatio = cw / Math.max(1, ch);
     const { boxVec, arVec } = buildFeatures(ink, cw, ch, aspectRatio);
 
-    const bestScore = new Float32Array(10).fill(-Infinity);
+    // Index 0..9 = digits 0..9, index 10 = '?'
+    const bestScore = new Float32Array(11).fill(-Infinity);
     for (const tmpl of templates) {
+      if (tmpl.digit === -1 && !allowMystery) continue;
+      const slot = tmpl.digit === -1 ? 10 : tmpl.digit;
       const arPen =
         Math.abs(
           Math.log(Math.max(0.2, aspectRatio) / Math.max(0.2, tmpl.aspectRatio))
@@ -522,31 +534,41 @@ export function recognizeClueDigits(
         0.5 * dotProduct(boxVec, tmpl.boxVec) +
         0.5 * dotProduct(arVec, tmpl.arVec) -
         arPen;
-      if (score > bestScore[tmpl.digit]) {
-        bestScore[tmpl.digit] = score;
+      if (score > bestScore[slot]) {
+        bestScore[slot] = score;
       }
     }
 
-    let topDigit = 0;
+    let topSlot = 0;
     let topScore = -Infinity;
     let secondScore = -Infinity;
-    for (let d = 0; d <= 9; d++) {
-      if (bestScore[d] > topScore) {
+    const limit = allowMystery ? 10 : 9;
+    for (let slot = 0; slot <= limit; slot++) {
+      if (bestScore[slot] > topScore) {
         secondScore = topScore;
-        topScore = bestScore[d];
-        topDigit = d;
-      } else if (bestScore[d] > secondScore) {
-        secondScore = bestScore[d];
+        topScore = bestScore[slot];
+        topSlot = slot;
+      } else if (bestScore[slot] > secondScore) {
+        secondScore = bestScore[slot];
       }
     }
 
-    text += String(topDigit);
     const margin = topScore - secondScore;
     const digitConf = Math.max(
       0,
       Math.min(99, Math.round(topScore * 85 + Math.min(0.25, margin) * 60))
     );
     if (digitConf < minConfidence) minConfidence = digitConf;
+
+    if (topSlot === 10) {
+      return {
+        text: "?",
+        value: MYSTERY,
+        confidence: digitConf,
+      };
+    }
+
+    text += String(topSlot);
   }
 
   const parsed = Number.parseInt(text, 10);
