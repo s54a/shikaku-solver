@@ -242,23 +242,42 @@ export function ShikakuApp() {
           lowConf: result.lowConfidenceCells,
         });
 
+        const clues = collectClues(result.values);
         const playable = countPlayableCells(
           result.rows,
           result.cols,
           result.values
         );
-        const total = sumOfClues(collectClues(result.values));
+        const total = sumOfClues(clues);
         const blockedPart =
           result.blockedCount > 0 ? `, ${result.blockedCount} blocked` : "";
-        const checksumNote =
-          total === playable
-            ? " Checksum matches — ready to solve!"
-            : ` Clues sum to ${total}/${playable}; verify any highlighted cells.`;
 
-        setStatus({
-          kind: total === playable ? "success" : "",
-          text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}).${checksumNote}`,
-        });
+        if (playable > 0 && clues.length > 0 && total === playable) {
+          const solution = solvePuzzle(
+            clues,
+            result.rows,
+            result.cols,
+            buildBlockedGrid(result.values)
+          );
+          if (solution) {
+            setSolvedRects(solution);
+            setLowConfidenceCells(new Set());
+            setStatus({
+              kind: "success",
+              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}) and solved with ${solution.length} rectangles.`,
+            });
+          } else {
+            setStatus({
+              kind: "error",
+              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}). Checksum matches, but no arrangement fits — verify any highlighted cells.`,
+            });
+          }
+        } else {
+          setStatus({
+            kind: "",
+            text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}). Clues sum to ${total}/${playable}; verify any highlighted cells.`,
+          });
+        }
       } catch (err) {
         setStatus({
           kind: "error",
