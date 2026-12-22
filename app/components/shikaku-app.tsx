@@ -22,6 +22,7 @@ import {
   MIN_SIZE,
   buildBlockedGrid,
   collectClues,
+  collectMysteries,
   containsCell,
   countPlayableCells,
   createSnapshot,
@@ -243,39 +244,56 @@ export function ShikakuApp() {
         });
 
         const clues = collectClues(result.values);
+        const mysteries = collectMysteries(result.values);
         const playable = countPlayableCells(
           result.rows,
           result.cols,
           result.values
         );
         const total = sumOfClues(clues);
+        const mysteryPart =
+          mysteries.length > 0 ? `, ${mysteries.length} ?` : "";
         const blockedPart =
           result.blockedCount > 0 ? `, ${result.blockedCount} blocked` : "";
+        const canSolve =
+          playable > 0 &&
+          clues.length + mysteries.length > 0 &&
+          (mysteries.length > 0
+            ? total + mysteries.length <= playable
+            : total === playable);
 
-        if (playable > 0 && clues.length > 0 && total === playable) {
+        if (canSolve) {
           const solution = solvePuzzle(
             clues,
             result.rows,
             result.cols,
-            buildBlockedGrid(result.values)
+            buildBlockedGrid(result.values),
+            mysteries
           );
           if (solution) {
             setSolvedRects(solution);
             setLowConfidenceCells(new Set());
+            const mysteryValues =
+              mysteries.length > 0
+                ? ` (? = ${solution
+                    .slice(clues.length)
+                    .map((r) => r.height * r.width)
+                    .join(", ")})`
+                : "";
             setStatus({
               kind: "success",
-              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}) and solved with ${solution.length} rectangles.`,
+              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${mysteryPart}${blockedPart}) and solved with ${solution.length} rectangles${mysteryValues}.`,
             });
           } else {
             setStatus({
               kind: "error",
-              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}). Checksum matches, but no arrangement fits — verify any highlighted cells.`,
+              text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${mysteryPart}${blockedPart}). No arrangement fits — verify any highlighted cells.`,
             });
           }
         } else {
           setStatus({
             kind: "",
-            text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${blockedPart}). Clues sum to ${total}/${playable}; verify any highlighted cells.`,
+            text: `Extracted ${result.rows}×${result.cols} board (${result.clueCount} clues${mysteryPart}${blockedPart}). Clues sum to ${total}/${playable}; verify any highlighted cells.`,
           });
         }
       } catch (err) {
@@ -372,6 +390,7 @@ export function ShikakuApp() {
     if (appMode !== "solver") return;
 
     const clues = collectClues(values);
+    const mysteries = collectMysteries(values);
     const total = sumOfClues(clues);
     const playable = countPlayableCells(rows, cols, values);
 
@@ -382,32 +401,52 @@ export function ShikakuApp() {
       });
       return;
     }
-    if (clues.length === 0) {
+    if (clues.length + mysteries.length === 0) {
       setStatus({ kind: "error", text: "Add at least one clue before solving." });
       return;
     }
-    if (total !== playable) {
+    if (mysteries.length === 0 && total !== playable) {
       setStatus({
         kind: "error",
         text: `The clues add up to ${total}, but this board has ${playable} playable cells. Re-check the numbers or blocked cells.`,
       });
       return;
     }
+    if (mysteries.length > 0 && total + mysteries.length > playable) {
+      setStatus({
+        kind: "error",
+        text: `The known clues add up to ${total} with ${mysteries.length} mystery clues, exceeding ${playable} playable cells.`,
+      });
+      return;
+    }
 
-    const solution = solvePuzzle(clues, rows, cols, buildBlockedGrid(values));
+    const solution = solvePuzzle(
+      clues,
+      rows,
+      cols,
+      buildBlockedGrid(values),
+      mysteries
+    );
     if (!solution) {
       setStatus({
         kind: "error",
-        text: "No arrangement fits these clues. One number or blocked cell is probably misplaced.",
+        text: "No arrangement fits these clues. One number, mystery, or blocked cell is probably misplaced.",
       });
       return;
     }
 
     setSolvedRects(solution);
     setLowConfidenceCells(new Set());
+    const mysteryValues =
+      mysteries.length > 0
+        ? ` (? = ${solution
+            .slice(clues.length)
+            .map((r) => r.height * r.width)
+            .join(", ")})`
+        : "";
     setStatus({
       kind: "success",
-      text: `Solved with ${solution.length} rectangles.`,
+      text: `Solved with ${solution.length} rectangles${mysteryValues}.`,
     });
   };
 
@@ -747,6 +786,7 @@ export function ShikakuApp() {
   };
 
   const solverClues = collectClues(values);
+  const solverMysteries = collectMysteries(values);
   const solverTotal = sumOfClues(solverClues);
   const solverPlayable = countPlayableCells(rows, cols, values);
   const solverBlocked = rows * cols - solverPlayable;
@@ -873,6 +913,7 @@ export function ShikakuApp() {
                   cols={cols}
                   editMode={editMode}
                   totalClues={solverTotal}
+                  mysteryCount={solverMysteries.length}
                   playableCells={solverPlayable}
                   blockedCells={solverBlocked}
                   autosaveNote={autosaveNote}

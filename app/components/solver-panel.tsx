@@ -8,6 +8,7 @@ interface SolverPanelProps {
   cols: number;
   editMode: "clues" | "block";
   totalClues: number;
+  mysteryCount: number;
   playableCells: number;
   blockedCells: number;
   autosaveNote: string;
@@ -24,6 +25,7 @@ export function SolverPanel({
   cols,
   editMode,
   totalClues,
+  mysteryCount,
   playableCells,
   blockedCells,
   autosaveNote,
@@ -146,7 +148,7 @@ export function SolverPanel({
         <p className="text-[11px] text-muted-foreground leading-tight">
           {editMode === "block"
             ? "Click or drag across cells to block or unblock cutouts."
-            : "Shift/Ctrl/middle/right-click or type # to block cells."}
+            : "Shift/Ctrl/middle/right-click or type # to block, ? for mystery clues."}
         </p>
       </div>
 
@@ -155,13 +157,19 @@ export function SolverPanel({
           className={cn(
             "text-xs tabular-nums text-muted-foreground transition-colors duration-350",
             playableCells > 0 &&
-              totalClues === playableCells &&
+              (mysteryCount > 0
+                ? totalClues + mysteryCount <= playableCells
+                : totalClues === playableCells) &&
               "font-semibold text-[var(--ok)]"
           )}
         >
-          {blockedCells > 0
-            ? `${totalClues} / ${playableCells} playable (${blockedCells} blocked)`
-            : `Clues: ${totalClues} / ${playableCells} cells`}
+          {(() => {
+            const clueSummary =
+              mysteryCount > 0 ? `${totalClues} + ${mysteryCount} ?` : `${totalClues}`;
+            return blockedCells > 0
+              ? `${clueSummary} / ${playableCells} playable (${blockedCells} blocked)`
+              : `Clues: ${clueSummary} / ${playableCells} cells`;
+          })()}
         </p>
         <p className="text-[11px] text-muted-foreground" aria-live="polite">
           {autosaveNote}

@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   BLOCKED,
+  MYSTERY,
   REGION_COLORS,
   VIVID_REGION_COLORS,
   containsCell,
@@ -38,12 +39,15 @@ export function evaluatePlayRect(
   forEachCell(rect, (row, col) => {
     const val = boardValues[row][col];
     if (val === BLOCKED) hitsBlocked = true;
-    else if (val > 0) clues.push({ row, col, value: val });
+    else if (val > 0 || val === MYSTERY) clues.push({ row, col, value: val });
   });
 
   const overlaps = existingRects.some((r) => rectsOverlap(rect, r));
   const area = rect.height * rect.width;
-  const valid = !hitsBlocked && clues.length === 1 && clues[0].value === area;
+  const valid =
+    !hitsBlocked &&
+    clues.length === 1 &&
+    (clues[0].value === MYSTERY || clues[0].value === area);
 
   return { hitsBlocked, overlaps, clues, area, valid };
 }
@@ -316,6 +320,7 @@ export function ShikakuBoard({
         {values.map((rowValues, row) =>
           rowValues.map((val, col) => {
             const isBlocked = val === BLOCKED;
+            const isMystery = val === MYSTERY;
             const isCovered = isCoveredByPlay(row, col);
             const isLowConf =
               !isPlay && lowConfidenceSet?.has(`${row},${col}`);
@@ -368,15 +373,23 @@ export function ShikakuBoard({
                     "ring-2 ring-inset ring-amber-500/80 bg-amber-500/15"
                 )}
                 type="text"
-                inputMode="numeric"
+                inputMode="text"
                 maxLength={3}
                 autoComplete="off"
                 data-row={row}
                 data-col={col}
                 readOnly={isPlay || isBlockMode || isBlocked}
                 tabIndex={isPlay || (!isBlockMode && isBlocked) ? -1 : 0}
-                value={isBlocked ? "" : val > 0 ? String(val) : ""}
-                aria-label={`Row ${row + 1}, column ${col + 1}${isBlocked ? " (blocked)" : ""}`}
+                value={
+                  isBlocked
+                    ? ""
+                    : isMystery
+                      ? "?"
+                      : val > 0
+                        ? String(val)
+                        : ""
+                }
+                aria-label={`Row ${row + 1}, column ${col + 1}${isBlocked ? " (blocked)" : isMystery ? " (mystery clue)" : ""}`}
                 onFocus={(event) => {
                   if (!event.currentTarget.readOnly) {
                     event.currentTarget.select();
@@ -432,6 +445,11 @@ export function ShikakuBoard({
                     focusNextPlayableCell(row, col, 0, 1);
                     return;
                   }
+                  if (raw.includes("?")) {
+                    onCellChange(row, col, MYSTERY);
+                    focusNextPlayableCell(row, col, 0, 1);
+                    return;
+                  }
                   const digits = raw.replace(/\D/g, "").replace(/^0+/, "");
                   onCellChange(row, col, Number(digits) || 0);
                 }}
@@ -447,6 +465,12 @@ export function ShikakuBoard({
                     event.preventDefault();
                     onSetCellBlocked(row, col, !isBlocked);
                     if (!isBlocked) focusNextPlayableCell(row, col, 0, 1);
+                    return;
+                  }
+                  if (editMode === "clues" && !isBlocked && event.key === "?") {
+                    event.preventDefault();
+                    onCellChange(row, col, MYSTERY);
+                    focusNextPlayableCell(row, col, 0, 1);
                     return;
                   }
 
