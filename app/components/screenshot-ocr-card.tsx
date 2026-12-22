@@ -79,7 +79,7 @@ export function ScreenshotOcrCard({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold">Screenshot OCR</span>
-        <Badge variant="secondary">Offline WASM</Badge>
+        <Badge variant="secondary">Offline OCR</Badge>
       </div>
       <p className="text-xs text-muted-foreground leading-snug">
         Paste a game screenshot (
@@ -116,7 +116,7 @@ export function ScreenshotOcrCard({
         ref={imageInputRef}
         type="file"
         accept="image/*"
-        hidden
+        className="sr-only"
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
