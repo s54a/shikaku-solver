@@ -1,6 +1,7 @@
 export const MIN_SIZE = 4;
 export const MAX_SIZE = 15;
 export const BLOCKED = -1;
+export const MYSTERY = -2;
 
 export const REGION_COLORS = [
   "#ff6b9a",
@@ -42,6 +43,7 @@ export interface PuzzleData {
   cols: number;
   values: number[][];
   clueCount: number;
+  mysteryCount: number;
   blockedCount: number;
   savedAt: string | null;
 }
@@ -52,6 +54,7 @@ export interface PuzzleSnapshot {
   rows: number;
   cols: number;
   clues: [number, number, number][];
+  mysteries?: [number, number][];
   blocked?: [number, number][];
   savedAt: string;
 }
@@ -330,25 +333,99 @@ export function findCandidates(
   return candidates;
 }
 
-export function solvePuzzle(
-  clues: Clue[],
+export function findMysteryCandidates(
+  clue: Pick<Clue, "row" | "col">,
+  allClues: Clue[],
   rows: number,
   cols: number,
-  blockedGrid: boolean[][] | null = null
-): Rect[] | null {
-  const candidates = clues.map((clue) =>
-    findCandidates(clue, clues, rows, cols, blockedGrid)
-  );
-  const taken = makeGrid(rows, cols, false);
-  if (blockedGrid) {
-    for (let row = 0; row < rows; row++) {
-      for (let col = 0; col < cols; col++) {
-        if (blockedGrid[row][col]) taken[row][col] = true;
+  blockedGrid: boolean[][] | null = null,
+  maxArea: number = rows * cols
+): Rect[] {
+  const candidates: Rect[] = [];
+  const ownClue: Clue = { row: clue.row, col: clue.col, value: MYSTERY };
+
+  for (let height = 1; height <= rows; height++) {
+    for (let width = 1; width <= cols; width++) {
+      const area = height * width;
+      if (area < 1 || area > maxArea) continue;
+
+      for (let top = clue.row - height + 1; top <= clue.row; top++) {
+        for (let left = clue.col - width + 1; left <= clue.col; left++) {
+          const rect: Rect = { top, left, height, width };
+          if (!isInsideBoard(rect, rows, cols)) continue;
+          if (coversBlockedCell(rect, blockedGrid)) continue;
+          const coversOther = allClues.some(
+            (other) =>
+              !(other.row === ownClue.row && other.col === ownClue.col) &&
+              containsCell(rect, other.row, other.col)
+          );
+          if (coversOther) continue;
+          candidates.push(rect);
+        }
       }
     }
   }
 
-  const placed: (Rect | null)[] = new Array(clues.length).fill(null);
+  return candidates;
+}
+
+export function solvePuzzle(
+  clues: Clue[],
+  rows: number,
+  cols: number,
+  blockedGrid: boolean[][] | null = null,
+  mysteries: [number, number][] = []
+): Rect[] | null {
+  let blockedCount = 0;
+  const taken = makeGrid(rows, cols, false);
+  if (blockedGrid) {
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        if (blockedGrid[row][col]) {
+          taken[row][col] = true;
+          blockedCount++;
+        }
+      }
+    }
+  }
+
+  const playable = rows * cols - blockedCount;
+  const knownSum = sumOfClues(clues);
+  const initialMysteryArea = playable - knownSum;
+  if (mysteries.length > 0 && initialMysteryArea < mysteries.length) {
+    return null;
+  }
+  if (mysteries.length === 0 && knownSum !== playable) {
+    return null;
+  }
+
+  const mysteryClues: Clue[] = mysteries.map(([row, col]) => ({
+    row,
+    col,
+    value: MYSTERY,
+  }));
+  const allClues: Clue[] = [...clues, ...mysteryClues];
+  const maxEachMystery =
+    mysteries.length > 0 ? initialMysteryArea - (mysteries.length - 1) : 0;
+
+  const candidates: Rect[][] = [
+    ...clues.map((clue) =>
+      findCandidates(clue, allClues, rows, cols, blockedGrid)
+    ),
+    ...mysteryClues.map((clue) =>
+      findMysteryCandidates(
+        clue,
+        allClues,
+        rows,
+        cols,
+        blockedGrid,
+        maxEachMystery
+      )
+    ),
+  ];
+
+  const totalCount = allClues.length;
+  const placed: (Rect | null)[] = new Array(totalCount).fill(null);
 
   const isFree = (rect: Rect) => {
     let free = true;
@@ -372,15 +449,23 @@ export function solvePuzzle(
     return false;
   };
 
-  function search(): boolean {
+  function search(remArea: number, remMysteries: number): boolean {
+    if (remMysteries > 0 && remArea < remMysteries) return false;
     const reachable = makeGrid(rows, cols, false);
     let bestIndex = -1;
     let bestOptions: Rect[] | null = null;
+    const maxAllowedMysteryArea =
+      remMysteries > 0 ? remArea - (remMysteries - 1) : 0;
 
-    for (let i = 0; i < clues.length; i++) {
+    for (let i = 0; i < totalCount; i++) {
       if (placed[i]) continue;
 
-      const options = candidates[i].filter(isFree);
+      const isMystery = i >= clues.length;
+      const options = candidates[i].filter(
+        (rect) =>
+          isFree(rect) &&
+          (!isMystery || rect.height * rect.width <= maxAllowedMysteryArea)
+      );
       if (options.length === 0) return false;
 
       options.forEach((rect) =>
@@ -400,10 +485,19 @@ export function solvePuzzle(
     }
     if (hasUnreachableCell(reachable)) return false;
 
+    const isBestMystery = bestIndex >= clues.length;
     for (const rect of bestOptions) {
+      const area = rect.height * rect.width;
       setTaken(rect, true);
       placed[bestIndex] = rect;
-      if (search()) return true;
+      if (
+        search(
+          isBestMystery ? remArea - area : remArea,
+          isBestMystery ? remMysteries - 1 : remMysteries
+        )
+      ) {
+        return true;
+      }
       setTaken(rect, false);
       placed[bestIndex] = null;
     }
@@ -411,7 +505,9 @@ export function solvePuzzle(
     return false;
   }
 
-  return search() ? (placed as Rect[]) : null;
+  return search(initialMysteryArea, mysteries.length)
+    ? (placed as Rect[])
+    : null;
 }
 
 export function sharesEdge(a: Rect, b: Rect) {
@@ -452,6 +548,16 @@ export function collectClues(values: number[][]): Clue[] {
     });
   });
   return clues;
+}
+
+export function collectMysteries(values: number[][]): [number, number][] {
+  const mysteries: [number, number][] = [];
+  values.forEach((rowValues, row) => {
+    rowValues.forEach((value, col) => {
+      if (value === MYSTERY) mysteries.push([row, col]);
+    });
+  });
+  return mysteries;
 }
 
 export function collectBlocked(values: number[][]): [number, number][] {
@@ -534,6 +640,7 @@ export function createSnapshot(
   const clues = collectClues(values).map(
     ({ row, col, value }) => [row, col, value] as [number, number, number]
   );
+  const mysteries = collectMysteries(values);
   const blocked = collectBlocked(values);
   const snapshot: PuzzleSnapshot = {
     type: "shikaku-puzzle",
@@ -543,6 +650,7 @@ export function createSnapshot(
     clues,
     savedAt: new Date().toISOString(),
   };
+  if (mysteries.length > 0) snapshot.mysteries = mysteries;
   if (blocked.length > 0) snapshot.blocked = blocked;
   return snapshot;
 }
@@ -627,6 +735,35 @@ export function normalizePuzzleData(data: unknown): PuzzleData {
       }
       values[row][col] = value;
     }
+    if (record.mysteries !== undefined) {
+      if (!Array.isArray(record.mysteries)) {
+        throw new Error("Mystery clues list must be an array.");
+      }
+      for (const item of record.mysteries) {
+        const row = Array.isArray(item)
+          ? Number(item[0])
+          : Number((item as Record<string, unknown>)?.row);
+        const col = Array.isArray(item)
+          ? Number(item[1])
+          : Number((item as Record<string, unknown>)?.col);
+        if (
+          !Number.isInteger(row) ||
+          row < 0 ||
+          row >= rows ||
+          !Number.isInteger(col) ||
+          col < 0 ||
+          col >= cols
+        ) {
+          throw new Error("One or more mystery clues are outside the board.");
+        }
+        if (values[row][col] === BLOCKED) {
+          throw new Error(
+            `Mystery clue at row ${row + 1}, column ${col + 1} overlaps a blocked cell.`
+          );
+        }
+        values[row][col] = MYSTERY;
+      }
+    }
   } else if (Array.isArray(record.values)) {
     if (record.values.length !== rows) {
       throw new Error("Values grid row count does not match rows.");
@@ -638,7 +775,7 @@ export function normalizePuzzleData(data: unknown): PuzzleData {
       }
       for (let col = 0; col < cols; col++) {
         const val = Number(line[col] || 0);
-        if (!Number.isInteger(val) || val < BLOCKED || val > rows * cols) {
+        if (!Number.isInteger(val) || val < MYSTERY || val > rows * cols) {
           throw new Error("Values grid contains an invalid cell value.");
         }
         values[row][col] = val;
@@ -653,6 +790,7 @@ export function normalizePuzzleData(data: unknown): PuzzleData {
     cols,
     values,
     clueCount: collectClues(values).length,
+    mysteryCount: collectMysteries(values).length,
     blockedCount: collectBlocked(values).length,
     savedAt: typeof record.savedAt === "string" ? record.savedAt : null,
   };
@@ -662,7 +800,15 @@ export function serializePuzzleGridText(values: number[][]) {
   return values
     .map((row) =>
       row
-        .map((val) => (val === BLOCKED ? "#" : val > 0 ? String(val) : "."))
+        .map((val) =>
+          val === BLOCKED
+            ? "#"
+            : val === MYSTERY
+              ? "?"
+              : val > 0
+                ? String(val)
+                : "."
+        )
         .join(" ")
     )
     .join("\n");
@@ -707,6 +853,10 @@ export function parseGridText(rawText: string): PuzzleData {
         values[row][col] = BLOCKED;
         continue;
       }
+      if (token === "?") {
+        values[row][col] = MYSTERY;
+        continue;
+      }
       if (!/^\d+$/.test(token)) {
         throw new Error(
           `Invalid cell token "${token}" at row ${row + 1}, column ${col + 1}.`
@@ -727,6 +877,7 @@ export function parseGridText(rawText: string): PuzzleData {
     cols,
     values,
     clueCount: collectClues(values).length,
+    mysteryCount: collectMysteries(values).length,
     blockedCount: collectBlocked(values).length,
     savedAt: null,
   };
