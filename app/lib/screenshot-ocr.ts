@@ -7,6 +7,7 @@ import {
   makeGrid,
   type PuzzleData,
 } from "./shikaku";
+import { normalizeCellPatch, recognizeClueDigits } from "./digit-ocr";
 
 export interface DetectedCellBox {
   row: number;
@@ -351,11 +352,12 @@ export function detectBoardFromImageData(
       const ratioErr = Math.abs(cw - ch) / Math.max(cw, ch);
       if (ratioErr > 0.14) continue;
 
+      const colTol = Math.max(4, Math.min(8, Math.round(cw * 0.08)));
       let cLineSum = 0;
       for (let k = 1; k < cols; k++) {
         const center = Math.round(innerLeft - box.left + k * cw);
         let peak = 0;
-        for (let dx = -4; dx <= 4; dx++) {
+        for (let dx = -colTol; dx <= colTol; dx++) {
           const idx = Math.min(colEnergy.length - 1, Math.max(0, center + dx));
           if (colEnergy[idx] > peak) peak = colEnergy[idx];
         }
@@ -373,11 +375,12 @@ export function detectBoardFromImageData(
       }
       const cMid = cMidSum / cols;
 
+      const rowTol = Math.max(4, Math.min(8, Math.round(ch * 0.08)));
       let rLineSum = 0;
       for (let k = 1; k < rows; k++) {
         const center = Math.round(innerTop - box.top + k * ch);
         let peak = 0;
-        for (let dy = -4; dy <= 4; dy++) {
+        for (let dy = -rowTol; dy <= rowTol; dy++) {
           const idx = Math.min(rowEnergy.length - 1, Math.max(0, center + dy));
           if (rowEnergy[idx] > peak) peak = rowEnergy[idx];
         }
@@ -713,6 +716,19 @@ async function getOcrWorker(): Promise<TessWorker> {
   return sharedWorkerPromise;
 }
 
+async function getOcrWorkerWithTimeout(
+  timeoutMs = 6000
+): Promise<TessWorker> {
+  return await Promise.race([
+    getOcrWorker(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("WASM OCR timed out.")), timeoutMs)
+    ),
+  ]);
+}
+
+const MAX_OCR_DIM = 1400;
+
 async function blobToCanvas(blob: Blob): Promise<HTMLCanvasElement> {
   const url = URL.createObjectURL(blob);
   try {
@@ -722,12 +738,17 @@ async function blobToCanvas(blob: Blob): Promise<HTMLCanvasElement> {
       el.onerror = () => reject(new Error("Could not decode image."));
       el.src = url;
     });
+    const rawW = img.naturalWidth || img.width;
+    const rawH = img.naturalHeight || img.height;
+    const scale = Math.min(1, MAX_OCR_DIM / Math.max(1, rawW, rawH));
     const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth || img.width;
-    canvas.height = img.naturalHeight || img.height;
+    canvas.width = Math.max(1, Math.round(rawW * scale));
+    canvas.height = Math.max(1, Math.round(rawH * scale));
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("Canvas 2D context unavailable.");
-    ctx.drawImage(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas;
   } finally {
     URL.revokeObjectURL(url);
@@ -754,34 +775,55 @@ export async function extractPuzzleFromImage(
   }
 
   onProgress?.(
-    `Detected ${layout.rows}×${layout.cols} grid (${layout.clueCells.length} clues). Loading OCR...`
+    `Detected ${layout.rows}×${layout.cols} grid. Reading ${layout.clueCells.length} clues...`
   );
-  const worker = await getOcrWorker();
-  const lowConfidenceCells: [number, number][] = [];
 
-  for (let i = 0; i < layout.clueCells.length; i++) {
-    const cell = layout.clueCells[i];
-    onProgress?.(
-      `Reading clue ${i + 1} of ${layout.clueCells.length}...`
-    );
-    const digitCanvas = buildNormalizedDigitCanvas(canvas, cell);
-    const result = await worker.recognize(digitCanvas);
-    const digits = result.data.text.replace(/\D/g, "");
-    const num = Number.parseInt(digits, 10);
+  const maxClue = layout.rows * layout.cols;
+  const lowConfidenceMap = new Map<string, DetectedCellBox>();
 
-    if (
-      Number.isInteger(num) &&
-      num >= 1 &&
-      num <= layout.rows * layout.cols
-    ) {
+  for (const cell of layout.clueCells) {
+    const { norm, w, h } = normalizeCellPatch(imageData, cell);
+    const recognized = recognizeClueDigits(norm, w, h);
+    const num = recognized.value;
+
+    if (num !== null && Number.isInteger(num) && num >= 1 && num <= maxClue) {
       values[cell.row][cell.col] = num;
-      if (result.data.confidence < 65) {
-        lowConfidenceCells.push([cell.row, cell.col]);
+      if (recognized.confidence < 72) {
+        lowConfidenceMap.set(`${cell.row},${cell.col}`, cell);
       }
     } else {
-      lowConfidenceCells.push([cell.row, cell.col]);
+      lowConfidenceMap.set(`${cell.row},${cell.col}`, cell);
     }
   }
+
+  // Optional WASM secondary check only for ambiguous cells when WebAssembly is available.
+  // Never blocks or errors on mobile browsers where WASM is disabled or unreliable.
+  if (lowConfidenceMap.size > 0 && typeof WebAssembly !== "undefined") {
+    try {
+      onProgress?.(
+        `Refining ${lowConfidenceMap.size} low-confidence clue${lowConfidenceMap.size === 1 ? "" : "s"}...`
+      );
+      const worker = await getOcrWorkerWithTimeout();
+      for (const [key, cell] of Array.from(lowConfidenceMap.entries())) {
+        const digitCanvas = buildNormalizedDigitCanvas(canvas, cell);
+        const result = await worker.recognize(digitCanvas);
+        const digits = result.data.text.replace(/\D/g, "");
+        const num = Number.parseInt(digits, 10);
+        if (Number.isInteger(num) && num >= 1 && num <= maxClue) {
+          values[cell.row][cell.col] = num;
+          if (result.data.confidence >= 65) {
+            lowConfidenceMap.delete(key);
+          }
+        }
+      }
+    } catch {
+      // Keep pure-JS OCR results and amber low-confidence highlights.
+    }
+  }
+
+  const lowConfidenceCells: [number, number][] = Array.from(
+    lowConfidenceMap.values()
+  ).map((cell) => [cell.row, cell.col]);
 
   return {
     rows: layout.rows,
