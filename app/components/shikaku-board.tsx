@@ -1,4 +1,7 @@
 import * as React from "react";
+import { Play } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   BLOCKED,
   MYSTERY,
@@ -52,6 +55,15 @@ export function evaluatePlayRect(
   return { hitsBlocked, overlaps, clues, area, valid };
 }
 
+function rectHitsBlocked(rect: Rect, boardValues: number[][]) {
+  for (let row = rect.top; row < rect.top + rect.height; row++) {
+    for (let col = rect.left; col < rect.left + rect.width; col++) {
+      if (boardValues[row]?.[col] === BLOCKED) return true;
+    }
+  }
+  return false;
+}
+
 interface ShikakuBoardProps {
   appMode: "solver" | "play";
   editMode: "clues" | "block";
@@ -62,6 +74,11 @@ interface ShikakuBoardProps {
   solvedRects: Rect[] | null;
   playRects: Rect[];
   isPlaySolved: boolean;
+  isPlayStarted?: boolean;
+  playLevelLabel?: string;
+  playLevelMeta?: string;
+  hasPlayProgress?: boolean;
+  onStartPlay?: () => void;
   lowConfidenceSet?: Set<string>;
   onCellChange: (row: number, col: number, value: number) => void;
   onSetCellBlocked: (row: number, col: number, shouldBlock: boolean) => void;
@@ -84,6 +101,11 @@ export function ShikakuBoard({
   solvedRects,
   playRects,
   isPlaySolved,
+  isPlayStarted = true,
+  playLevelLabel,
+  playLevelMeta,
+  hasPlayProgress = false,
+  onStartPlay,
   lowConfidenceSet,
   onCellChange,
   onSetCellBlocked,
@@ -116,10 +138,13 @@ export function ShikakuBoard({
   });
 
   const latestRef = React.useRef({
+    rows,
+    cols,
+    values,
     onSetCellBlocked,
     onPlayCommitDrag,
   });
-  latestRef.current = { onSetCellBlocked, onPlayCommitDrag };
+  latestRef.current = { rows, cols, values, onSetCellBlocked, onPlayCommitDrag };
 
   React.useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -127,25 +152,52 @@ export function ShikakuBoard({
         playDragRef.current.active &&
         event.pointerId === playDragRef.current.pointerId
       ) {
-        const el = document.elementFromPoint(event.clientX, event.clientY);
-        const cell = el?.closest?.(".cell") as HTMLElement | null;
-        if (!cell || !cellsRef.current?.contains(cell)) return;
-        const r = Number(cell.dataset.row);
-        const c = Number(cell.dataset.col);
-        if (
-          r !== playDragRef.current.endRow ||
-          c !== playDragRef.current.endCol
-        ) {
-          playDragRef.current.endRow = r;
-          playDragRef.current.endCol = c;
-          setPreviewRect(
-            makeBoundsRect(
-              playDragRef.current.startRow,
-              playDragRef.current.startCol,
-              r,
-              c
-            )
-          );
+        const container = cellsRef.current;
+        if (!container) return;
+        const box = container.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) return;
+
+        const { rows: curRows, cols: curCols, values: curValues } = latestRef.current;
+        const clampedX = Math.min(
+          box.right - 0.5,
+          Math.max(box.left + 0.5, event.clientX)
+        );
+        const clampedY = Math.min(
+          box.bottom - 0.5,
+          Math.max(box.top + 0.5, event.clientY)
+        );
+        const rRaw = Math.min(
+          curRows - 1,
+          Math.max(0, Math.floor(((clampedY - box.top) / box.height) * curRows))
+        );
+        const cRaw = Math.min(
+          curCols - 1,
+          Math.max(0, Math.floor(((clampedX - box.left) / box.width) * curCols))
+        );
+
+        const { startRow, startCol, endRow, endCol } = playDragRef.current;
+        const candidates: [number, number][] = [
+          [rRaw, cRaw],
+          [rRaw, endCol],
+          [endRow, cRaw],
+        ];
+
+        let chosen: [number, number] | null = null;
+        for (const [cr, cc] of candidates) {
+          if (curValues[cr]?.[cc] === BLOCKED) continue;
+          const rect = makeBoundsRect(startRow, startCol, cr, cc);
+          if (!rectHitsBlocked(rect, curValues)) {
+            chosen = [cr, cc];
+            break;
+          }
+        }
+
+        if (!chosen) return;
+        const [nextRow, nextCol] = chosen;
+        if (nextRow !== endRow || nextCol !== endCol) {
+          playDragRef.current.endRow = nextRow;
+          playDragRef.current.endCol = nextCol;
+          setPreviewRect(makeBoundsRect(startRow, startCol, nextRow, nextCol));
         }
         return;
       }
@@ -217,6 +269,7 @@ export function ShikakuBoard({
   };
 
   const isPlay = appMode === "play";
+  const showPlayGate = isPlay && !isPlayStarted && !isPlaySolved;
   const isBlockMode = !isPlay && editMode === "block";
   const hasCutout = values.some((row) => row.some((val) => val === BLOCKED));
   const isBoardSolved = isPlay ? isPlaySolved : Boolean(solvedRects);
@@ -259,7 +312,7 @@ export function ShikakuBoard({
       }
     >
       <div
-        className={cn("absolute inset-0", gridTemplateClasses)}
+        className={cn("pointer-events-none absolute inset-0", gridTemplateClasses)}
         aria-hidden="true"
       >
         {displayedRects.map((rect, idx) => (
@@ -302,7 +355,11 @@ export function ShikakuBoard({
 
       <div
         ref={cellsRef}
-        className={cn("relative", gridTemplateClasses)}
+        className={cn(
+          "relative",
+          gridTemplateClasses,
+          showPlayGate && "pointer-events-none select-none"
+        )}
         onContextMenu={(event) => {
           if ((event.target as HTMLElement).closest(".cell")) {
             event.preventDefault();
@@ -342,7 +399,10 @@ export function ShikakuBoard({
                   isBlockMode && "cursor-crosshair",
                   isBlocked &&
                     !isBlockMode &&
-                    "border-transparent bg-transparent text-transparent cursor-pointer",
+                    cn(
+                      "border-transparent bg-transparent text-transparent",
+                      isPlay ? "pointer-events-none" : "cursor-pointer"
+                    ),
                   isBlocked &&
                     isBlockMode &&
                     "border-[var(--line)] text-transparent [background:repeating-linear-gradient(-45deg,transparent,transparent_5px,var(--line)_5px,var(--line)_6px)]",
@@ -381,7 +441,7 @@ export function ShikakuBoard({
                 readOnly={isPlay || isBlockMode || isBlocked}
                 tabIndex={isPlay || (!isBlockMode && isBlocked) ? -1 : 0}
                 value={
-                  isBlocked
+                  isBlocked || showPlayGate
                     ? ""
                     : isMystery
                       ? "?"
@@ -397,7 +457,7 @@ export function ShikakuBoard({
                 }}
                 onPointerDown={(event) => {
                   if (isPlay) {
-                    if (isBlocked) return;
+                    if (showPlayGate || isBlocked) return;
                     if (event.button === 2) {
                       event.preventDefault();
                       onPlayRemoveAt(row, col);
@@ -495,6 +555,32 @@ export function ShikakuBoard({
           })
         )}
       </div>
+
+      {showPlayGate && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 rounded-md bg-background/80 p-4 text-center backdrop-blur-[3px]">
+          <Badge variant="secondary">Play mode</Badge>
+          <div className="flex flex-col items-center gap-0.5">
+            <span className="text-base font-extrabold tracking-tight">
+              {playLevelLabel || "Generating puzzle..."}
+            </span>
+            {playLevelMeta && (
+              <span className="text-xs text-muted-foreground">
+                {playLevelMeta}
+              </span>
+            )}
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={!playLevelLabel}
+            onClick={() => onStartPlay?.()}
+          >
+            <Play className="size-3.5 fill-current" />
+            {hasPlayProgress ? "Resume game" : "Start game"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
