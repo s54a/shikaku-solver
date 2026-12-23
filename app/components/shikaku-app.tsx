@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Contrast, Moon, Sun } from "lucide-react";
+import { Contrast, Moon, Play, Sun, Wrench } from "lucide-react";
 import { DataIoPanel } from "@/components/data-io-panel";
 import { PlayPanel, type PlaySubMode } from "@/components/play-panel";
 import { ScreenshotOcrCard } from "@/components/screenshot-ocr-card";
@@ -119,6 +119,9 @@ export function ShikakuApp() {
     Record<string, boolean>
   >({});
   const [playLoggedMap, setPlayLoggedMap] = React.useState<
+    Record<string, boolean>
+  >({});
+  const [playStartedMap, setPlayStartedMap] = React.useState<
     Record<string, boolean>
   >({});
   const [solveLog, setSolveLog] = React.useState<SolveLogEntry[]>([]);
@@ -538,6 +541,7 @@ export function ShikakuApp() {
   const currentMoves = playMovesMap[activeSessionKey] ?? 0;
   const currentElapsed = playTimeMap[activeSessionKey] ?? 0;
   const isRevealed = Boolean(playRevealedMap[activeSessionKey]);
+  const isPlayStarted = Boolean(playStartedMap[activeSessionKey]);
 
   const currentPlayCovered = currentPlayRects.reduce(
     (sum, r) => sum + r.height * r.width,
@@ -552,12 +556,13 @@ export function ShikakuApp() {
       currentPlayCovered === currentPlayableArea
   );
 
-  // Live timer in Play mode while actively solving
+  // Live timer in Play mode only after the player clicks Start / Resume
   React.useEffect(() => {
     if (
       appMode !== "play" ||
       playSubMode === "log" ||
       !currentLevel ||
+      !isPlayStarted ||
       isPlaySolved ||
       isRevealed
     ) {
@@ -574,6 +579,7 @@ export function ShikakuApp() {
     appMode,
     playSubMode,
     currentLevel,
+    isPlayStarted,
     isPlaySolved,
     isRevealed,
     activeSessionKey,
@@ -755,14 +761,30 @@ export function ShikakuApp() {
     });
   };
 
+  const handleStartPlay = () => {
+    if (!currentLevel) return;
+    setPlayStartedMap((prev) => ({ ...prev, [activeSessionKey]: true }));
+    setStatus({
+      kind: "",
+      text: `Started ${currentLevel.name} (${currentLevel.meta}).`,
+    });
+  };
+
   const handleNextPuzzle = () => {
     const nextNum = activeLevelNum + 1;
     const nextPuzzle = generateEndlessLevel(nextNum, difficulty);
+    const nextKey = `${difficulty}:${nextNum}`;
+    const shouldAutoStart = isPlayStarted || isPlaySolved || isRevealed;
     setLevelNumByDiff((prev) => ({ ...prev, [difficulty]: nextNum }));
     setLevelByDiff((prev) => ({ ...prev, [difficulty]: nextPuzzle }));
+    if (shouldAutoStart) {
+      setPlayStartedMap((prev) => ({ ...prev, [nextKey]: true }));
+    }
     setStatus({
       kind: "",
-      text: `Generated ${nextPuzzle.name} (${nextPuzzle.meta}).`,
+      text: shouldAutoStart
+        ? `Started ${nextPuzzle.name} (${nextPuzzle.meta}).`
+        : `Ready: ${nextPuzzle.name} (${nextPuzzle.meta}). Press Start game to begin.`,
     });
   };
 
@@ -774,13 +796,17 @@ export function ShikakuApp() {
       setLevelByDiff((prev) => ({ ...prev, [nextDiff]: nextPuzzle }));
       setStatus({
         kind: "",
-        text: `Loaded ${nextPuzzle.name} (${nextPuzzle.meta}).`,
+        text: `Selected ${nextPuzzle.name} (${nextPuzzle.meta}). Press Start game when ready.`,
       });
     } else {
       const existing = levelByDiff[nextDiff]!;
+      const nextKey = `${nextDiff}:${levelNumByDiff[nextDiff]}`;
+      const started = Boolean(playStartedMap[nextKey]);
       setStatus({
         kind: "",
-        text: `Switched to ${existing.name} (${existing.meta}).`,
+        text: started
+          ? `Switched to ${existing.name} (${existing.meta}).`
+          : `Selected ${existing.name} (${existing.meta}). Press Start game when ready.`,
       });
     }
   };
@@ -857,6 +883,11 @@ export function ShikakuApp() {
             solvedRects={solvedRects}
             playRects={currentPlayRects}
             isPlaySolved={isPlaySolved}
+            isPlayStarted={isPlayStarted}
+            playLevelLabel={currentLevel?.name}
+            playLevelMeta={currentLevel?.meta}
+            hasPlayProgress={currentElapsed > 0 || currentMoves > 0}
+            onStartPlay={handleStartPlay}
             lowConfidenceSet={lowConfidenceCells}
             onCellChange={handleCellChange}
             onSetCellBlocked={handleSetCellBlocked}
@@ -878,10 +909,17 @@ export function ShikakuApp() {
                 variant={appMode === "solver" ? "default" : "outline"}
                 aria-pressed={appMode === "solver"}
                 onClick={() => {
+                  if (appMode === "play" && isPlayStarted && !isPlaySolved && !isRevealed) {
+                    setPlayStartedMap((prev) => ({
+                      ...prev,
+                      [activeSessionKey]: false,
+                    }));
+                  }
                   setAppMode("solver");
                   setStatus({ kind: "", text: "" });
                 }}
               >
+                <Wrench className="size-3.5" />
                 Solver
               </Button>
               <Button
@@ -899,9 +937,15 @@ export function ShikakuApp() {
                     }));
                   }
                   setAppMode("play");
-                  setStatus({ kind: "", text: "" });
+                  setStatus({
+                    kind: "",
+                    text: isPlayStarted
+                      ? "Play mode active."
+                      : "Play mode ready — pick a difficulty and press Start game.",
+                  });
                 }}
               >
+                <Play className="size-3.5 fill-current" />
                 Play
               </Button>
             </div>
@@ -986,12 +1030,14 @@ export function ShikakuApp() {
                 playableArea={currentPlayableArea}
                 elapsedSeconds={currentElapsed}
                 moves={currentMoves}
+                isStarted={isPlayStarted}
                 isSolved={isPlaySolved}
                 onChangeSubMode={(tab) => {
                   setPlaySubMode(tab);
                   setStatus({ kind: "", text: "" });
                 }}
                 onSelectDifficulty={handleSelectDifficulty}
+                onStartGame={handleStartPlay}
                 onNextPuzzle={handleNextPuzzle}
                 onUndo={() => {
                   if (currentPlayRects.length === 0) return;
