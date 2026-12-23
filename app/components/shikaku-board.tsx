@@ -305,7 +305,7 @@ export function ShikakuBoard({
       style={
         {
           "--cell":
-            "clamp(22px, min(calc(var(--board-w, calc(100vw - 32px)) / var(--cols)), calc(var(--board-h-cap, 100svh) / var(--rows))), var(--board-max-cell, 60px))",
+            "clamp(22px, min(calc(var(--board-w, calc(100vw - 24px)) / var(--cols)), calc(var(--board-h-cap, 100svh) / var(--rows))), var(--board-max-cell, 88px))",
           "--rows": rows,
           "--cols": cols,
         } as React.CSSProperties
