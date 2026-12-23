@@ -4,6 +4,7 @@ import {
   Eye,
   Infinity as InfinityIcon,
   Lightbulb,
+  Play,
   RotateCcw,
   Shuffle,
   Trash2,
@@ -29,9 +30,11 @@ interface PlayPanelProps {
   playableArea: number;
   elapsedSeconds: number;
   moves: number;
+  isStarted: boolean;
   isSolved: boolean;
   onChangeSubMode: (tab: PlaySubMode) => void;
   onSelectDifficulty: (diff: EndlessDifficulty) => void;
+  onStartGame: () => void;
   onNextPuzzle: () => void;
   onUndo: () => void;
   onReset: () => void;
@@ -59,9 +62,11 @@ export function PlayPanel({
   playableArea,
   elapsedSeconds,
   moves,
+  isStarted,
   isSolved,
   onChangeSubMode,
   onSelectDifficulty,
+  onStartGame,
   onNextPuzzle,
   onUndo,
   onReset,
@@ -221,12 +226,30 @@ export function PlayPanel({
                 <Clock className="size-3.5" />
                 {formatDuration(elapsedSeconds)}
               </span>
+              {!isStarted && !isSolved && (
+                <span className="text-[11px] font-medium text-muted-foreground">
+                  ({elapsedSeconds > 0 || moves > 0 ? "Paused" : "Ready"})
+                </span>
+              )}
               <span className="text-muted-foreground">·</span>
               <span>
                 {moves} move{moves === 1 ? "" : "s"}
               </span>
             </span>
           </div>
+
+          {!isStarted && !isSolved && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={!currentLevel}
+              onClick={onStartGame}
+            >
+              <Play className="size-3.5 fill-current" />
+              {elapsedSeconds > 0 || moves > 0 ? "Resume game" : "Start game"}
+            </Button>
+          )}
 
           {isSolved && (
             <Button
@@ -245,7 +268,7 @@ export function PlayPanel({
               type="button"
               size="sm"
               variant="outline"
-              disabled={placedCount === 0}
+              disabled={!isStarted || placedCount === 0}
               onClick={onUndo}
             >
               <Undo2 className="size-3.5" />
@@ -255,6 +278,7 @@ export function PlayPanel({
               type="button"
               size="sm"
               variant="outline"
+              disabled={!isStarted && moves === 0 && elapsedSeconds === 0}
               onClick={onReset}
             >
               <RotateCcw className="size-3.5" />
@@ -264,6 +288,7 @@ export function PlayPanel({
               type="button"
               size="sm"
               variant="outline"
+              disabled={!isStarted || isSolved}
               onClick={onHint}
             >
               <Lightbulb className="size-3.5" />
@@ -273,6 +298,7 @@ export function PlayPanel({
               type="button"
               size="sm"
               variant="outline"
+              disabled={!isStarted || isSolved}
               onClick={onReveal}
             >
               <Eye className="size-3.5" />
